@@ -15,7 +15,7 @@
     "import:referencias": "tsx scripts/import-referencias.ts",
     "migrations:juntar": "tsx scripts/juntar-migrations.ts",
     "import:contabil": "tsx scripts/import-contabil.ts",
-    "test": "tsx --test src/lib/ferramentas/calculos.test.ts src/lib/ferramentas/ganho-capital.test.ts src/lib/contabil.test.ts"
+    "test": "tsx --test src/lib/ferramentas/calculos.test.ts src/lib/ferramentas/ganho-capital.test.ts src/lib/contabil.test.ts src/lib/contabil-painel.test.ts"
   },
   "dependencies": {
     "@supabase/ssr": "^0.12.4",

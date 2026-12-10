@@ -22,7 +22,7 @@ recebe tudo que tem data — tarefas, prazos da legalização, integrações, a�
 tabelas oficiais e vigência). A carteira de empresas ganhou **ativas/inativas** e **histórico de
 movimentações** permanente.
 
-A arquitetura já está preparada para os módulos Fiscal, Contábil e Departamento Pessoal.
+Módulos prontos: Legalização e Contábil. A arquitetura já está preparada para Fiscal e Departamento Pessoal.
 
 ---
 
@@ -151,7 +151,8 @@ src/
 │   │   ├── referencias/          # "Consultas por cidade": todos os municípios do Brasil
 │   │   ├── perfil/
 │   │   ├── configuracoes/
-│   │   └── fiscal|contabil|departamento-pessoal/   # módulos futuros
+│   │   ├── contabil/                 # módulo Contábil (painel, planilha, fechamento, obrigações, empresas, acessos)
+│   │   └── fiscal|departamento-pessoal/   # módulos futuros
 │   ├── api/admin/usuarios/       # criação de conta e reset de senha (service_role)
 │   ├── api/exportar-processos/   # .xlsx no mesmo layout do CONTROLE_GERAL
 │   ├── api/exportar/             # exportação Excel com permissão no servidor
@@ -540,6 +541,35 @@ financeiros (restrita), Patrimônios, Legendas e Prazos de entrega.
   feita pelo setor), com busca na matriz do Contábil e alíquotas em `ferramentas_tabelas`
   (`ganho_capital`).
 
+### Telas do módulo
+
+O Contábil é um módulo completo, como a Legalização: grupo próprio no menu lateral e guias no
+topo de todas as telas (`src/app/(portal)/contabil/layout.tsx` + `NavegacaoContabil`).
+
+| Tela | Rota | O que faz |
+| --- | --- | --- |
+| Painel do Contábil | `/contabil/painel` | KPIs da carteira, fechamento mês a mês, mês em trabalho, carteira por responsável, conciliações, faturamento lançado, composição e o **Radar** (prazos de encerramento, próxima Reinf, limite MEI/Simples, divergências com a Legalização, empresas sem responsável, meses em aberto). Filtro "Minha carteira" / por responsável. |
+| Planilha Contábil | `/contabil` | a planilha com todas as abas (guias com ícone); painel da linha com atalho para a Ficha 360. |
+| Fechamento mensal | `/contabil/fechamento` | quadro (kanban) por competência: arrastar ou mover em lote grava na coluna de fechamento da matriz (`contabil_salvar`); mapa do ano da carteira inteira. |
+| Obrigações e prazos | `/contabil/obrigacoes` | linha do tempo das declarações de encerramento (DEFIS/DASN-SIMEI, ECD, ECF) com "Marcar entregue", trimestres da Reinf e obrigações anuais. |
+| Empresas do Contábil | `/contabil/empresas` | carteira em cartões com busca, situação, responsável, tributação e a faixa dos 12 meses. |
+| Ficha 360 | `/contabil/empresas/[id]` | tudo da empresa em todas as abas liberadas (`contabil_ficha()`), cadastro da Legalização, processos, tarefas e histórico de alterações; imprimível. |
+| Ganho de capital | `/contabil/ganho-de-capital` | a calculadora dentro do módulo (tabelas via `contabil_tabelas()`). |
+| Acessos do Contábil | `/contabil/acessos` | só o administrador do Contábil. |
+
+**Integração com o resto do portal (migration 0036):**
+
+- **Busca global (Ctrl+K):** grupo "Contábil" (`contabil_busca()`, respeita o acesso) abrindo a Ficha 360.
+- **Calendário / agenda central:** cada prazo de encerramento das Baixadas vira evento do módulo
+  `contabil` (gatilho `trg_contabil_agenda` → `agenda_publicar`), concluído quando a entrega é anotada.
+- **Início:** cartão do Contábil (`contabil_resumo()`): % do fechamento do mês em trabalho e prazos.
+- **Legalização:** o painel da empresa ganhou o atalho "Contábil" (`contabil_id_da_legalizacao()`);
+  a ficha do Contábil mostra o cadastro da Legalização.
+
+As regras de classificação ficam em `src/lib/contabil-painel.ts` (com testes) e são espelhadas em SQL
+(`contabil_classe_fechamento`). Os alertas de limite e os prazos calculados são **para conferência** —
+a decisão é do setor.
+
 ### Acessos do Contábil
 
 Na criação do usuário, quando o time é Contábil (ou a tela do Contábil está marcada), escolha
@@ -573,7 +603,7 @@ CONTABIL_EMAIL=... CONTABIL_SENHA=... npm run import:contabil -- enviar data/pla
 ## Testes
 
 ```bash
-npm test          # calculadoras, ganho de capital e prazos do Contábil: 41 casos com valores conhecidos
+npm test          # calculadoras, ganho de capital, prazos e painel do Contábil: 53 casos com valores conhecidos
 npm run typecheck
 npm run lint
 npm run build

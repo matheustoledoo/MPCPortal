@@ -469,7 +469,7 @@ celular.
 - **Proteção contra senhas vazadas desligada**: ligue em *Authentication → Policies* no painel
   do Supabase (não é configurável por migration).
 
-## 9. Módulo Contábil (dezembro/2026 — migrations 0033 a 0035)
+## 9. Módulo Contábil (dezembro/2026 — migrations 0033 a 0036)
 
 ### 9.1 Regras
 
@@ -506,3 +506,25 @@ usuários reais:
   incluir, a notificação é concluída e o cadastro fica ligado.
 
 Depois do teste: nenhum acesso, permissão ou empresa de teste ficou no banco.
+
+### 9.3 Telas do módulo e integração (migration 0036)
+
+As telas novas (Painel, Fechamento, Obrigações, Empresas, Ficha 360, cartão do Início, busca
+global) não leem tabelas: usam `contabil_planilha`, `contabil_ficha`, `contabil_resumo`,
+`contabil_busca`, `contabil_id_da_legalizacao` e `contabil_tabelas`, todas SECURITY DEFINER com
+`anon` sem `EXECUTE` e aplicando `contabil_acesso_efetivo()` (abas, colunas ocultas, empresas
+visíveis). Colunas do tipo senha **nunca** saem na Ficha 360, nem para administradores — elas
+continuam só em `contabil_revelar`. O histórico da ficha mostra só alterações de colunas que a
+pessoa pode ver. O bloco da Legalização na ficha só vem para quem tem `tela.legalizacao`.
+
+Os eventos que o Contábil publica na agenda central (prazos de encerramento) levam
+`permissao = 'tela.contabil'`. Gravações do quadro de fechamento e do "Marcar entregue" passam
+por `contabil_salvar`, com as mesmas regras de coluna só leitura.
+
+`supabase/testes/contabil_modulo.sql` (10/12/2026, transação desfeita):
+
+- sem a tela do Contábil: ficha recusada; resumo `null`; busca vazia; atalho da Legalização `null`;
+- membro restrito (só matriz, só LUZIA, RBT12 oculta): ficha com 1 aba; RBT12 não aparece nos
+  dados, nas colunas nem no histórico; ficha de empresa de outra carteira recusada; atalho da
+  Legalização para empresa de outra carteira `null`; nenhum resultado da busca fora da LUZIA;
+  resumo calculado só sobre a carteira dele (92 empresas).

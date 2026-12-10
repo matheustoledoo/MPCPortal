@@ -10,6 +10,7 @@ import {
   Building2,
   Calculator,
   CalendarCheck,
+  CalendarClock,
   CalendarDays,
   ChevronLeft,
   ClipboardList,
@@ -19,12 +20,15 @@ import {
   Home,
   LayoutDashboard,
   Link2,
+  ListChecks,
   LogOut,
   MessageCircle,
   MessagesSquare,
+  PieChart,
   Receipt,
   ScrollText,
   Settings,
+  Sheet,
   ShieldCheck,
   Target,
   Wrench,
@@ -46,8 +50,10 @@ interface ItemMenu {
   /** Permissão exigida — a mesma chave que o admin marca no checkbox. */
   /** Vazio = livre para quem tem sessão (ex.: notificações). */
   permissao: string;
-  grupo: 'principal' | 'legalizacao' | 'rotina' | 'comercial' | 'apoio' | 'administracao' | 'areas' | 'conta';
+  grupo: 'principal' | 'legalizacao' | 'contabil' | 'rotina' | 'comercial' | 'apoio' | 'administracao' | 'areas' | 'conta';
   selo?: string;
+  /** Só a rota exata acende o item (ex.: /contabil, que tem subpáginas próprias no menu). */
+  exato?: boolean;
 }
 
 /**
@@ -66,6 +72,14 @@ const ITENS: ItemMenu[] = [
   { rotulo: 'Planilha ADM', href: '/administrativo', icone: Receipt, grupo: 'legalizacao', permissao: PERMISSOES.telaAdministrativo, selo: 'Restrito' },
   { rotulo: 'Consultas por cidade', href: '/referencias', icone: Link2, grupo: 'legalizacao', permissao: PERMISSOES.telaReferencias },
 
+  { rotulo: 'Painel do Contábil', href: '/contabil/painel', icone: PieChart, grupo: 'contabil', permissao: PERMISSOES.telaContabil },
+  { rotulo: 'Planilha Contábil', href: '/contabil', icone: Sheet, grupo: 'contabil', permissao: PERMISSOES.telaContabil, exato: true },
+  { rotulo: 'Fechamento mensal', href: '/contabil/fechamento', icone: ListChecks, grupo: 'contabil', permissao: PERMISSOES.telaContabil },
+  { rotulo: 'Obrigações e prazos', href: '/contabil/obrigacoes', icone: CalendarClock, grupo: 'contabil', permissao: PERMISSOES.telaContabil },
+  { rotulo: 'Empresas do Contábil', href: '/contabil/empresas', icone: Building2, grupo: 'contabil', permissao: PERMISSOES.telaContabil },
+  { rotulo: 'Ganho de capital', href: '/contabil/ganho-de-capital', icone: Calculator, grupo: 'contabil', permissao: PERMISSOES.telaContabil },
+  { rotulo: 'Acessos do Contábil', href: '/contabil/acessos', icone: ShieldCheck, grupo: 'contabil', permissao: PERMISSOES.adminContabil, selo: 'Admin' },
+
   { rotulo: 'Calendário', href: '/calendario', icone: CalendarDays, grupo: 'rotina', permissao: PERMISSOES.telaCalendario },
   { rotulo: 'Tarefas e lembretes', href: '/tarefas', icone: KanbanSquare, grupo: 'rotina', permissao: PERMISSOES.telaTarefas },
   { rotulo: 'Integração de Clientes', href: '/integracao-clientes', icone: Handshake, grupo: 'rotina', permissao: PERMISSOES.telaIntegracao },
@@ -81,7 +95,6 @@ const ITENS: ItemMenu[] = [
   { rotulo: 'Configurações', href: '/configuracoes', icone: Settings, grupo: 'administracao', permissao: PERMISSOES.telaConfiguracoes },
 
   { rotulo: 'Fiscal', href: '/fiscal', icone: Calculator, grupo: 'areas', permissao: PERMISSOES.telaFiscal },
-  { rotulo: 'Contábil', href: '/contabil', icone: Building2, grupo: 'areas', permissao: PERMISSOES.telaContabil },
   { rotulo: 'Departamento Pessoal', href: '/departamento-pessoal', icone: Users, grupo: 'areas', permissao: PERMISSOES.telaDp },
 ];
 
@@ -93,6 +106,7 @@ export function itensDoMenu(perfil: PerfilComPermissoes): { rotulo: string; href
 const TITULOS_GRUPO: Record<ItemMenu['grupo'], string | null> = {
   principal: null,
   legalizacao: 'Legalização',
+  contabil: 'Contábil',
   rotina: 'Rotina',
   comercial: 'Comercial',
   apoio: 'Apoio',
@@ -186,7 +200,7 @@ export function MenuLateral({
         </div>
 
         <nav className="flex-1 space-y-5 overflow-y-auto px-3 py-4" aria-label="Menu principal">
-          {(['principal', 'legalizacao', 'rotina', 'comercial', 'apoio', 'administracao', 'areas'] as const).map((grupo) => {
+          {(['principal', 'legalizacao', 'contabil', 'rotina', 'comercial', 'apoio', 'administracao', 'areas'] as const).map((grupo) => {
             const itens = ITENS.filter(
               (item) => item.grupo === grupo && (!item.permissao || pode(perfil, item.permissao)),
             );
@@ -258,7 +272,7 @@ function ItemNavegacao({
   aoNavegar: () => void;
 }) {
   const pathname = usePathname();
-  const ativo = pathname === item.href || pathname.startsWith(`${item.href}/`);
+  const ativo = item.exato ? pathname === item.href : pathname === item.href || pathname.startsWith(`${item.href}/`);
   const Icone = item.icone;
 
   return (

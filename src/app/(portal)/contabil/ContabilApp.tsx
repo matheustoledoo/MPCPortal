@@ -6,8 +6,20 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import {
   AlertTriangle,
+  Archive,
+  ArrowRightLeft,
   Building2,
+  CalendarClock,
   Calculator,
+  ClipboardCheck,
+  FileText,
+  HandCoins,
+  IdCard,
+  KeyRound,
+  Package,
+  Palette,
+  Sheet,
+  TrendingUp,
   Columns3,
   Download,
   ExternalLink,
@@ -91,6 +103,19 @@ function alvoDe(aba: AbaContabil, linha: LinhaContabil): { alvo: 'empresa' | 'li
   return { alvo: 'linha', id: linha.linha_id ?? linha.empresa_id ?? linha.id };
 }
 
+/** Ícone de cada guia da planilha (pelo id da aba); as demais usam o ícone genérico. */
+const ICONE_ABA: Record<string, typeof Sheet> = {
+  fechamento: ClipboardCheck,
+  lucros_reinf: HandCoins,
+  faturamento: TrendingUp,
+  transferidas: ArrowRightLeft,
+  baixadas: Archive,
+  senhas: KeyRound,
+  patrimonios: Package,
+  legendas: Palette,
+  prazos_entrega: CalendarClock,
+};
+
 export function ContabilApp({
   abas: abasIniciais,
   acesso,
@@ -99,7 +124,6 @@ export function ContabilApp({
   abrirPendencias,
   empresaInicial,
   podeLegalizacao,
-  podeFerramentas,
 }: {
   abas: AbaContabil[];
   acesso: AcessoContabil;
@@ -108,7 +132,6 @@ export function ContabilApp({
   abrirPendencias: boolean;
   empresaInicial: string | null;
   podeLegalizacao: boolean;
-  podeFerramentas: boolean;
 }) {
   const router = useRouter();
   const { avisar } = useAvisos();
@@ -448,16 +471,18 @@ export function ContabilApp({
             )}
             title={a.descricao ?? undefined}
           >
-            {a.restrita && <Lock className="h-3 w-3 text-alerta" />}
+            {(() => {
+              const Icone = ICONE_ABA[a.id] ?? (a.tipo === 'referencia' ? FileText : Sheet);
+              return <Icone className={cn('h-3.5 w-3.5', a.id === abaId ? 'text-marca-600' : 'text-texto-fraco')} />;
+            })()}
             {a.nome}
+            {a.restrita && <Lock className="h-3 w-3 text-alerta" aria-label="Aba restrita" />}
           </button>
         ))}
         <div className="ml-auto flex shrink-0 items-center gap-1 pb-1.5 pl-3">
-          {podeFerramentas && (
-            <Link href="/ferramentas/ganho-de-capital" className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium text-texto-suave hover:bg-slate-100 hover:text-texto">
-              <Calculator className="h-3.5 w-3.5" /> Ganho de capital
-            </Link>
-          )}
+          <Link href="/contabil/ganho-de-capital" className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium text-texto-suave hover:bg-slate-100 hover:text-texto">
+            <Calculator className="h-3.5 w-3.5" /> Ganho de capital
+          </Link>
           {acesso.admin && (
             <>
               <button onClick={() => setEstrutura(true)} className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium text-texto-suave hover:bg-slate-100 hover:text-texto">
@@ -839,6 +864,9 @@ function PainelLinha({
                   <option key={c.valor} value={c.valor}>{c.rotulo}</option>
                 ))}
               </select>
+              <Link href={`/contabil/empresas/${linha.empresa_id}`} className="inline-flex items-center gap-1 rounded-lg border border-marca-200 bg-marca-50 px-2 py-1 text-xs font-medium text-marca-800 hover:bg-marca-100">
+                <IdCard className="h-3.5 w-3.5" /> Ficha 360
+              </Link>
               {linha.legalizacao_id ? (
                 podeLegalizacao ? (
                   <Link href={`/legalizacao?empresa=${linha.legalizacao_id}`} className="inline-flex items-center gap-1 rounded-lg border border-borda px-2 py-1 text-xs text-marca-700 hover:bg-marca-50">

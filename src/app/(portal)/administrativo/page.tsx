@@ -72,6 +72,7 @@ export default async function PaginaAdministrativo({
           processos: pode(perfil, PERMISSOES.telaProcessos),
           integracao: pode(perfil, PERMISSOES.telaIntegracao),
           calendario: pode(perfil, PERMISSOES.telaCalendario),
+          contabil: pode(perfil, PERMISSOES.telaContabil),
         }}
         responsaveisPorColuna={responsaveis}
         definicoesIniciais={configuracao.definicoes}
