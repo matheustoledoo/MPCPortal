@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 
 import Link from 'next/link';
-import { Archive, CalendarDays, ClipboardList, Handshake, Lock, RotateCcw, Save, X } from 'lucide-react';
+import { Archive, CalendarDays, ClipboardList, Handshake, Lock, RotateCcw, Save, Sheet, X } from 'lucide-react';
 
 import { HistoricoEmpresa } from '@/components/planilha/HistoricoEmpresa';
 import { AreaTexto, Botao, Campo, Selecao, Selo, cn, useAvisos } from '@/components/ui';
@@ -22,6 +22,8 @@ export interface AtalhosEmpresa {
   processos?: boolean;
   integracao?: boolean;
   calendario?: boolean;
+  /** Atalho para a Ficha 360 no Contábil (quem tem tela.contabil). */
+  contabil?: boolean;
 }
 
 /**
@@ -265,7 +267,7 @@ export function PainelEmpresa({
           </button>
         </header>
 
-        {empresa && (atalhos.processos || atalhos.integracao || atalhos.calendario) && (
+        {empresa && (atalhos.processos || atalhos.integracao || atalhos.calendario || atalhos.contabil) && (
           <nav className="flex flex-wrap gap-2 border-b border-borda px-5 py-2.5" aria-label="Atalhos da empresa">
             {atalhos.processos && (
               <Link
@@ -289,6 +291,14 @@ export function PainelEmpresa({
                 className="inline-flex items-center gap-1.5 rounded-full bg-superficie px-3 py-1 text-xs font-medium text-texto-suave ring-1 ring-inset ring-borda hover:text-marca-800 hover:ring-marca-300"
               >
                 <CalendarDays className="h-3.5 w-3.5" /> Calendário
+              </Link>
+            )}
+            {atalhos.contabil && (
+              <Link
+                href={`/contabil/empresas/legalizacao/${empresa.id}`}
+                className="inline-flex items-center gap-1.5 rounded-full bg-superficie px-3 py-1 text-xs font-medium text-texto-suave ring-1 ring-inset ring-borda hover:text-marca-800 hover:ring-marca-300"
+              >
+                <Sheet className="h-3.5 w-3.5" /> Contábil
               </Link>
             )}
           </nav>

@@ -6,7 +6,7 @@ import type { AbaContabil, AcessoContabil } from '@/lib/contabil';
 import { PERMISSOES, pode } from '@/lib/permissoes';
 import { criarClienteServidor, obterPerfilAtual } from '@/lib/supabase/server';
 
-export const metadata = { title: 'Contábil' };
+export const metadata = { title: 'Planilha Contábil' };
 
 /**
  * Planilha do Contábil (antiga CHECK_LIST_MATRIZ): matriz de empresas e abas
@@ -33,7 +33,7 @@ export default async function PaginaContabil({ searchParams }: { searchParams: P
   return (
     <>
       <CabecalhoPagina
-        titulo="Contábil"
+        titulo="Planilha Contábil"
         descricao="Fechamento contábil das empresas: matriz de cadastro, conciliações, Reinf, faturamento, transferidas e baixadas — ligada à Legalização."
       />
       <ContabilApp
@@ -44,7 +44,6 @@ export default async function PaginaContabil({ searchParams }: { searchParams: P
         abrirPendencias={pendencias === '1'}
         empresaInicial={empresa ?? null}
         podeLegalizacao={pode(perfil, PERMISSOES.telaLegalizacao)}
-        podeFerramentas={pode(perfil, PERMISSOES.telaFerramentas)}
       />
     </>
   );

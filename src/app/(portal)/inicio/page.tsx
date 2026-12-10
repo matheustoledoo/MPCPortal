@@ -16,6 +16,7 @@ import {
   MessageCircle,
   MessagesSquare,
   Search,
+  Sheet,
   UserCircle,
 } from 'lucide-react';
 
@@ -53,6 +54,17 @@ interface ItemAgenda {
   ref: string;
 }
 
+/** Formato devolvido por `contabil_resumo()` — já filtrado pelo acesso de quem abre. */
+interface ResumoContabil {
+  carteira: number | null;
+  competencia: string | null;
+  encerradas: number;
+  pendentes: number;
+  andamento: number;
+  base: number;
+  prazos: { titulo: string; data: string }[];
+}
+
 function hojeIso(desloc = 0): string {
   const d = new Date();
   d.setDate(d.getDate() + desloc);
@@ -80,10 +92,11 @@ export default async function PaginaInicio() {
   const veCalendario = pode(perfil, PERMISSOES.telaCalendario);
   const veProcessos = pode(perfil, PERMISSOES.telaProcessos);
   const veForum = pode(perfil, PERMISSOES.telaForum);
+  const veContabil = pode(perfil, PERMISSOES.telaContabil);
 
   await supabase.rpc('sincronizar_minhas_notificacoes');
 
-  const [estatisticas, atribuicoes, notificacoes, agenda, meusProcessos, posts] = await Promise.all([
+  const [estatisticas, atribuicoes, notificacoes, agenda, meusProcessos, posts, contabil] = await Promise.all([
     podeVerBase ? supabase.rpc('legalizacao_estatisticas') : Promise.resolve({ data: null }),
     supabase.rpc('minhas_atribuicoes'),
     supabase
@@ -100,6 +113,7 @@ export default async function PaginaInicio() {
       ? buscarProcessos(supabase, { recorte: 'abertos', responsavelId: perfil.id, ordenarPor: 'prazo', ascendente: true }).catch(() => [])
       : Promise.resolve([] as Processo[]),
     veForum ? supabase.rpc('forum_listar', { p_modo: 'todos', p_limite: 4 }) : Promise.resolve({ data: null }),
+    veContabil ? supabase.rpc('contabil_resumo') : Promise.resolve({ data: null }),
   ]);
 
   const stats = estatisticas.data as EstatisticasLegalizacao | null;
@@ -126,6 +140,9 @@ export default async function PaginaInicio() {
   const listaNotificacoes = (notificacoes.data ?? []) as Notificacao[];
   const urgentes = listaNotificacoes.filter((n) => n.prioridade === 'urgente').length;
   const feed = (posts.data ?? []) as PostForum[];
+  const resumoContabil = contabil.data as ResumoContabil | null;
+  const mesContabil = resumoContabil?.competencia?.match(/^fech_(\d{4})_(\d{2})$/);
+  const progressoContabil = resumoContabil?.base ? Math.round((resumoContabil.encerradas / resumoContabil.base) * 100) : 0;
 
   const dataHoje = new Date().toLocaleDateString('pt-BR', {
     weekday: 'long',
@@ -140,6 +157,7 @@ export default async function PaginaInicio() {
     atrasadasAtribuicoes;
 
   const atalhos = [
+    veContabil && { href: '/contabil/painel', icone: Sheet, titulo: 'Contábil', descricao: 'Fechamento, prazos e carteira.' },
     podeVerBase && { href: '/legalizacao', icone: FileSpreadsheet, titulo: 'Planilha Legalização', descricao: 'Filtrar, editar e importar.' },
     veProcessos && { href: '/controle-legalizacao', icone: ClipboardList, titulo: 'Controle Legalização', descricao: 'Processos nos órgãos.' },
     veCalendario && { href: '/calendario', icone: CalendarDays, titulo: 'Calendário', descricao: 'Obrigações e demandas do mês.' },
@@ -358,6 +376,58 @@ export default async function PaginaInicio() {
             </Cartao>
           )}
 
+          {resumoContabil && resumoContabil.carteira !== null && (
+            <Cartao>
+              <CabecalhoCartao
+                titulo={
+                  <span className="flex items-center gap-2">
+                    <Sheet className="h-4 w-4 text-marca-600" /> Contábil
+                  </span>
+                }
+                descricao={mesContabil ? `Fechamento de ${['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'][Number(mesContabil[2]) - 1]}/${mesContabil[1]}` : 'Carteira do Contábil'}
+                acoes={
+                  <Link href="/contabil/painel" className="inline-flex items-center gap-1 text-xs font-medium text-marca-700 hover:underline">
+                    Painel <ArrowRight className="h-3.5 w-3.5" />
+                  </Link>
+                }
+              />
+              <div className="space-y-3 p-4">
+                {mesContabil && (
+                  <Link href="/contabil/fechamento" className="block rounded-lg bg-superficie p-3 hover:bg-marca-50">
+                    <div className="flex items-baseline justify-between">
+                      <span className="text-lg font-semibold tabular-nums text-texto">{progressoContabil}%</span>
+                      <span className="text-[11px] text-texto-suave">
+                        {resumoContabil.encerradas} de {resumoContabil.base} encerradas
+                      </span>
+                    </div>
+                    <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-slate-200">
+                      <div className="h-full rounded-full bg-marca-500" style={{ width: `${progressoContabil}%` }} />
+                    </div>
+                    <p className="mt-2 text-[11px] text-texto-suave">
+                      {resumoContabil.andamento} em andamento · {resumoContabil.pendentes} pendente(s)
+                    </p>
+                  </Link>
+                )}
+                {resumoContabil.prazos.length > 0 && (
+                  <div>
+                    <p className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-texto-fraco">Prazos de encerramento</p>
+                    <ul className="space-y-1">
+                      {resumoContabil.prazos.slice(0, 4).map((p) => (
+                        <li key={p.titulo + p.data}>
+                          <Link href="/contabil/obrigacoes" className="flex items-center gap-2 rounded px-1 py-0.5 text-xs hover:bg-superficie">
+                            <span className="min-w-0 flex-1 truncate text-texto">{p.titulo}</span>
+                            <span className={cn('shrink-0 tabular-nums', p.data < hoje ? 'font-semibold text-erro' : 'text-texto-suave')}>{br(p.data).slice(0, 5)}</span>
+                          </Link>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+                <p className="text-[11px] text-texto-fraco">{resumoContabil.carteira} empresas na carteira ativa.</p>
+              </div>
+            </Cartao>
+          )}
+
           {stats && (
             <Cartao>
               <CabecalhoCartao
@@ -386,7 +456,7 @@ export default async function PaginaInicio() {
             </Cartao>
           )}
 
-          {!podeVerBase && !veCalendario && !veProcessos && (
+          {!podeVerBase && !veCalendario && !veProcessos && !veContabil && (
             <Cartao className="p-6">
               <h2 className="text-sm font-semibold text-texto">Seu acesso está sendo preparado</h2>
               <p className="mt-2 text-sm leading-relaxed text-texto-suave">

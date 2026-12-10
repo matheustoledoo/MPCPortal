@@ -207,6 +207,7 @@ export const MODULOS_AGENDA: { valor: ModuloAgenda; rotulo: string; rotuloCurto:
   { valor: 'tarefas', rotulo: 'Tarefas e lembretes', rotuloCurto: 'Tarefa' },
   { valor: 'processos', rotulo: 'Controle Legalização', rotuloCurto: 'Legalização' },
   { valor: 'documentos', rotulo: 'Licenças e documentos', rotuloCurto: 'Documento' },
+  { valor: 'contabil', rotulo: 'Obrigações do Contábil', rotuloCurto: 'Contábil' },
   { valor: 'integracao', rotulo: 'Integração de clientes', rotuloCurto: 'Integração' },
   { valor: 'prospeccao', rotulo: 'Prospecção', rotuloCurto: 'Prospecção' },
   { valor: 'atribuicoes', rotulo: 'Atribuições', rotuloCurto: 'Atribuição' },

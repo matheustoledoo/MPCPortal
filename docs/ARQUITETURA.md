@@ -180,6 +180,14 @@ dois setores são diferentes. `contabil_pendencias()` lista o que falta, e o gat
 `contabil_avisar_nova_empresa` (que nunca bloqueia o cadastro na Legalização) notifica os
 administradores do Contábil.
 
+As telas do módulo (`/contabil/painel`, `/fechamento`, `/obrigacoes`, `/empresas`,
+`/empresas/[id]`) carregam as abas pelo mesmo `contabil_planilha` (hook `usePlanilhasContabil`) e
+calculam os indicadores no navegador com funções puras de `src/lib/contabil-painel.ts`
+(testadas). Quando o número precisa existir fora do módulo (Início, agenda), a mesma regra está
+em SQL (`contabil_classe_fechamento`, `contabil_prazos_baixada`, `contabil_resumo`). Os prazos de
+encerramento viram eventos da agenda central pelo gatilho `trg_contabil_agenda`, no mesmo padrão
+dos outros módulos (`agenda_publicar`, módulo `contabil`).
+
 ---
 
 ## Fluxo de autenticação
