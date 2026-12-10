@@ -1,0 +1,487 @@
+'use client';
+
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+
+import { ArrowDown, ArrowUp, Check, Eye, Filter, Lock, X } from 'lucide-react';
+
+import { Popover, cn } from '@/components/ui';
+import {
+  categoriaDe,
+  comparar,
+  lerEntrada,
+  normalizar,
+  textoDoValor,
+  tomDoStatus,
+  valorDaCelula,
+  type ColunaContabil,
+  type LinhaContabil,
+  type ValorCelula,
+} from '@/lib/contabil';
+
+const ALTURA_LINHA = 34;
+const LARGURA_MARCA = 34;
+
+export interface FiltrosColuna {
+  [chave: string]: string[];
+}
+
+/**
+ * Grade da planilha do Contábil: cabeçalho em dois níveis (grupo e coluna),
+ * colunas fixas à esquerda, edição na célula e só as linhas visíveis
+ * desenhadas (são ~400 empresas × ~60 colunas).
+ */
+export function GradeContabil({
+  colunas,
+  linhas,
+  ordenacao,
+  aoOrdenar,
+  filtros,
+  aoFiltrar,
+  aoSalvar,
+  aoAbrirLinha,
+  aoRevelar,
+  linhaEmDestaque,
+}: {
+  colunas: ColunaContabil[];
+  linhas: LinhaContabil[];
+  ordenacao: { chave: string; asc: boolean } | null;
+  aoOrdenar: (o: { chave: string; asc: boolean } | null) => void;
+  filtros: FiltrosColuna;
+  aoFiltrar: (chave: string, valores: string[]) => void;
+  aoSalvar: (linha: LinhaContabil, coluna: ColunaContabil, valor: ValorCelula) => Promise<void>;
+  aoAbrirLinha: (linha: LinhaContabil) => void;
+  aoRevelar: (linha: LinhaContabil, coluna: ColunaContabil) => Promise<string | null>;
+  linhaEmDestaque?: string | null;
+}) {
+  const rolagem = useRef<HTMLDivElement>(null);
+  const [topo, setTopo] = useState(0);
+  const [altura, setAltura] = useState(600);
+  const [filtroAberto, setFiltroAberto] = useState<string | null>(null);
+  const ancoras = useRef<Record<string, HTMLButtonElement | null>>({});
+
+  useLayoutEffect(() => {
+    const el = rolagem.current;
+    if (!el) return;
+    const medir = () => setAltura(el.clientHeight);
+    medir();
+    const ro = new ResizeObserver(medir);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  // Vindo de um link (?empresa=), rola até a linha.
+  useEffect(() => {
+    if (!linhaEmDestaque || !rolagem.current) return;
+    const i = linhas.findIndex((l) => l.empresa_id === linhaEmDestaque || l.id === linhaEmDestaque);
+    if (i >= 0) rolagem.current.scrollTop = Math.max(0, i * ALTURA_LINHA - 120);
+  }, [linhaEmDestaque, linhas]);
+
+  const temGrupos = colunas.some((c) => c.grupo);
+  const alturaCabecalho = temGrupos ? 64 : 38;
+
+  // Posição horizontal fixa das colunas congeladas.
+  const esquerdas = useMemo(() => {
+    const mapa: Record<string, number> = {};
+    let x = LARGURA_MARCA;
+    for (const c of colunas) {
+      if (!c.fixa) continue;
+      mapa[c.chave] = x;
+      x += c.largura;
+    }
+    return mapa;
+  }, [colunas]);
+
+  const grupos = useMemo(() => {
+    const lista: { nome: string | null; largura: number }[] = [];
+    for (const c of colunas) {
+      const ultimo = lista[lista.length - 1];
+      if (ultimo && ultimo.nome === c.grupo && !c.fixa) ultimo.largura += c.largura;
+      else lista.push({ nome: c.fixa ? null : c.grupo, largura: c.largura });
+    }
+    return lista;
+  }, [colunas]);
+
+  const larguraTotal = LARGURA_MARCA + colunas.reduce((s, c) => s + c.largura, 0);
+  const primeira = Math.max(0, Math.floor(topo / ALTURA_LINHA) - 8);
+  const ultima = Math.min(linhas.length, Math.ceil((topo + altura) / ALTURA_LINHA) + 8);
+
+  return (
+    <div
+      ref={rolagem}
+      onScroll={(e) => setTopo(e.currentTarget.scrollTop)}
+      className="relative min-h-0 flex-1 overflow-auto bg-white"
+      role="grid"
+      aria-rowcount={linhas.length}
+      aria-colcount={colunas.length}
+    >
+      <div style={{ width: larguraTotal, height: alturaCabecalho + linhas.length * ALTURA_LINHA }} className="relative">
+        {/* Cabeçalho */}
+        <div className="sticky top-0 z-20 bg-slate-50" style={{ width: larguraTotal }}>
+          {temGrupos && (
+            <div className="flex h-[26px] border-b border-borda text-[10px] font-semibold uppercase tracking-wide text-texto-fraco">
+              <div style={{ width: LARGURA_MARCA }} className="sticky left-0 z-10 shrink-0 bg-slate-50" />
+              {grupos.map((g, i) => (
+                <div
+                  key={i}
+                  style={{ width: g.largura }}
+                  className={cn('shrink-0 truncate border-r border-borda px-2 leading-[26px]', g.nome ? 'bg-slate-100 text-texto-suave' : 'bg-slate-50')}
+                  title={g.nome ?? undefined}
+                >
+                  {g.nome}
+                </div>
+              ))}
+            </div>
+          )}
+          <div className="flex h-[38px] border-b-2 border-borda-forte" role="row">
+            <div style={{ width: LARGURA_MARCA }} className="sticky left-0 z-10 shrink-0 border-r border-borda bg-slate-50" />
+            {colunas.map((c) => {
+              const ativo = ordenacao?.chave === c.chave;
+              const filtrada = (filtros[c.chave]?.length ?? 0) > 0;
+              return (
+                <div
+                  key={c.chave}
+                  role="columnheader"
+                  style={{ width: c.largura, left: c.fixa ? esquerdas[c.chave] : undefined }}
+                  className={cn('group flex shrink-0 items-center gap-1 border-r border-borda bg-slate-50 px-2 text-[11px] font-semibold text-texto', c.fixa && 'sticky z-10')}
+                  title={[c.rotulo, c.descricao].filter(Boolean).join(' — ')}
+                >
+                  <button
+                    onClick={() => aoOrdenar(ativo ? (ordenacao!.asc ? { chave: c.chave, asc: false } : null) : { chave: c.chave, asc: true })}
+                    className="flex min-w-0 flex-1 items-center gap-1 text-left"
+                  >
+                    <span className="truncate">{c.rotulo}</span>
+                    {c.somente_leitura && c.tipo !== 'soma' && c.tipo !== 'prazo' && c.tipo !== 'referencia' && <Lock className="h-3 w-3 shrink-0 text-texto-fraco" />}
+                    {ativo && (ordenacao!.asc ? <ArrowUp className="h-3 w-3 shrink-0 text-marca-600" /> : <ArrowDown className="h-3 w-3 shrink-0 text-marca-600" />)}
+                  </button>
+                  {c.tipo !== 'longo' && c.tipo !== 'segredo' && (
+                    <button
+                      ref={(el) => {
+                        ancoras.current[c.chave] = el;
+                      }}
+                      onClick={() => setFiltroAberto(filtroAberto === c.chave ? null : c.chave)}
+                      className={cn('shrink-0 rounded p-0.5', filtrada ? 'bg-marca-100 text-marca-700' : 'text-texto-fraco opacity-0 hover:bg-slate-200 group-hover:opacity-100')}
+                      aria-label={`Filtrar ${c.rotulo}`}
+                    >
+                      <Filter className="h-3 w-3" />
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Linhas visíveis */}
+        {linhas.slice(primeira, ultima).map((l, i) => (
+          <LinhaGrade
+            key={l.id}
+            linha={l}
+            indice={primeira + i}
+            topo={alturaCabecalho + (primeira + i) * ALTURA_LINHA}
+            colunas={colunas}
+            esquerdas={esquerdas}
+            largura={larguraTotal}
+            destaque={linhaEmDestaque === l.empresa_id || linhaEmDestaque === l.id}
+            aoSalvar={aoSalvar}
+            aoAbrir={aoAbrirLinha}
+            aoRevelar={aoRevelar}
+          />
+        ))}
+      </div>
+
+      {filtroAberto && (
+        <FiltroColuna
+          ancora={{ current: ancoras.current[filtroAberto] ?? null }}
+          coluna={colunas.find((c) => c.chave === filtroAberto)!}
+          linhas={linhas}
+          selecionados={filtros[filtroAberto] ?? []}
+          aoMudar={(v) => aoFiltrar(filtroAberto, v)}
+          aoFechar={() => setFiltroAberto(null)}
+        />
+      )}
+    </div>
+  );
+}
+
+const LinhaGrade = memo(function LinhaGrade({
+  linha,
+  indice,
+  topo,
+  colunas,
+  esquerdas,
+  largura,
+  destaque,
+  aoSalvar,
+  aoAbrir,
+  aoRevelar,
+}: {
+  linha: LinhaContabil;
+  indice: number;
+  topo: number;
+  colunas: ColunaContabil[];
+  esquerdas: Record<string, number>;
+  largura: number;
+  destaque: boolean;
+  aoSalvar: (linha: LinhaContabil, coluna: ColunaContabil, valor: ValorCelula) => Promise<void>;
+  aoAbrir: (linha: LinhaContabil) => void;
+  aoRevelar: (linha: LinhaContabil, coluna: ColunaContabil) => Promise<string | null>;
+}) {
+  const cat = categoriaDe(linha.categoria);
+  const fundo = linha.categoria && linha.categoria !== 'ativa' ? cat.fundo : indice % 2 ? '#fbfbfc' : '#ffffff';
+  return (
+    <div
+      role="row"
+      aria-rowindex={indice + 1}
+      className={cn('absolute left-0 flex border-b border-slate-100 text-xs', destaque && 'outline outline-2 -outline-offset-2 outline-marca-400')}
+      style={{ top: topo, height: ALTURA_LINHA, width: largura, background: fundo }}
+    >
+      <button
+        onClick={() => aoAbrir(linha)}
+        style={{ width: LARGURA_MARCA, background: fundo }}
+        className="sticky left-0 z-[5] flex shrink-0 items-center justify-center border-r border-borda hover:bg-marca-50"
+        title={`${cat.rotulo}${linha.legalizacao?.situacao === 'inativa' ? ' · inativa na Legalização' : ''} — abrir ficha`}
+        aria-label="Abrir ficha da linha"
+      >
+        <span className="h-4 w-1.5 rounded-full" style={{ background: linha.cor ?? cat.cor }} />
+      </button>
+      {colunas.map((c) => (
+        <Celula
+          key={c.chave}
+          linha={linha}
+          coluna={c}
+          esquerda={c.fixa ? esquerdas[c.chave] : undefined}
+          fundo={fundo}
+          aoSalvar={aoSalvar}
+          aoRevelar={aoRevelar}
+        />
+      ))}
+    </div>
+  );
+});
+
+function Celula({
+  linha,
+  coluna: c,
+  esquerda,
+  fundo,
+  aoSalvar,
+  aoRevelar,
+}: {
+  linha: LinhaContabil;
+  coluna: ColunaContabil;
+  esquerda?: number;
+  fundo: string;
+  aoSalvar: (linha: LinhaContabil, coluna: ColunaContabil, valor: ValorCelula) => Promise<void>;
+  aoRevelar: (linha: LinhaContabil, coluna: ColunaContabil) => Promise<string | null>;
+}) {
+  const [editando, setEditando] = useState(false);
+  const [revelado, setRevelado] = useState<string | null>(null);
+  const valor = valorDaCelula(linha, c);
+  const texto = textoDoValor(c, valor);
+  const nota = linha.notas?.[c.chave];
+  const editavel = !c.somente_leitura && !['soma', 'prazo', 'referencia'].includes(c.tipo);
+  const estilo = { width: c.largura, left: esquerda, background: esquerda !== undefined ? fundo : undefined } as React.CSSProperties;
+
+  useEffect(() => {
+    if (!revelado) return;
+    const t = setTimeout(() => setRevelado(null), 20_000);
+    return () => clearTimeout(t);
+  }, [revelado]);
+
+  if (editando) {
+    return (
+      <div role="gridcell" style={estilo} className={cn('relative shrink-0 border-r border-marca-400', esquerda !== undefined && 'sticky z-[4]')}>
+        <EditorCelula
+          coluna={c}
+          valor={valor}
+          aoConfirmar={async (v) => {
+            setEditando(false);
+            if (v !== valor && !(v === null && (valor === null || valor === ''))) await aoSalvar(linha, c, v);
+          }}
+          aoCancelar={() => setEditando(false)}
+        />
+      </div>
+    );
+  }
+
+  const conteudo =
+    c.tipo === 'segredo' ? (
+      <span className="flex min-w-0 items-center gap-1">
+        <span className="truncate font-mono">{revelado ?? texto}</span>
+        {texto && !revelado && (
+          <button
+            onClick={async (e) => {
+              e.stopPropagation();
+              setRevelado(await aoRevelar(linha, c));
+            }}
+            className="shrink-0 rounded p-0.5 text-texto-fraco hover:bg-slate-100 hover:text-texto"
+            title="Revelar (fica registrado na auditoria)"
+            aria-label={`Revelar ${c.rotulo}`}
+          >
+            <Eye className="h-3 w-3" />
+          </button>
+        )}
+      </span>
+    ) : c.tipo === 'status' && texto ? (
+      <span className={cn('truncate rounded px-1.5 py-0.5 text-[11px] font-medium', tomDoStatus(valor))}>{texto}</span>
+    ) : (
+      <span className={cn('truncate', (c.tipo === 'moeda' || c.tipo === 'soma' || c.tipo === 'numero') && typeof valor === 'number' && 'ml-auto tabular-nums', c.campo_empresa === 'razao_social' && 'font-medium text-texto', (c.tipo === 'soma' || c.tipo === 'prazo') && 'font-semibold')}>
+        {texto}
+      </span>
+    );
+
+  return (
+    <div
+      role="gridcell"
+      tabIndex={-1}
+      style={estilo}
+      onDoubleClick={() => editavel && setEditando(true)}
+      onKeyDown={(e) => {
+        if (editavel && (e.key === 'Enter' || e.key === 'F2')) setEditando(true);
+      }}
+      className={cn(
+        'relative flex shrink-0 items-center border-r border-slate-100 px-2 text-texto-suave',
+        esquerda !== undefined && 'sticky z-[4] border-r-borda',
+        editavel ? 'cursor-cell hover:bg-marca-50/40' : 'cursor-default',
+      )}
+      title={[texto, nota ? `Nota: ${nota}` : '', c.tipo === 'prazo' && texto ? 'Calculado pela data da baixa e pela tributação' : ''].filter(Boolean).join('\n') || undefined}
+    >
+      {conteudo}
+      {nota && <span className="absolute right-0 top-0 h-0 w-0 border-l-[7px] border-t-[7px] border-l-transparent border-t-alerta" aria-label="Tem nota" />}
+    </div>
+  );
+}
+
+function EditorCelula({
+  coluna: c,
+  valor,
+  aoConfirmar,
+  aoCancelar,
+}: {
+  coluna: ColunaContabil;
+  valor: ValorCelula;
+  aoConfirmar: (v: ValorCelula) => void;
+  aoCancelar: () => void;
+}) {
+  const inicial = valor === null || valor === undefined ? '' : c.tipo === 'moeda' && typeof valor === 'number' ? String(valor).replace('.', ',') : String(valor);
+  const [texto, setTexto] = useState(inicial);
+  const entrada = useRef<HTMLInputElement | HTMLSelectElement | null>(null);
+  useEffect(() => {
+    entrada.current?.focus();
+    if (entrada.current instanceof HTMLInputElement) entrada.current.select();
+  }, []);
+
+  const confirmar = (t = texto) => aoConfirmar(c.tipo === 'data' || c.tipo === 'mes' ? (t || null) : lerEntrada(c, t));
+  const teclas = (e: React.KeyboardEvent) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      confirmar();
+    } else if (e.key === 'Escape') aoCancelar();
+  };
+  const classe = 'h-full w-full bg-white px-2 text-xs text-texto outline-none ring-2 ring-inset ring-marca-400';
+
+  if ((c.tipo === 'lista' || c.tipo === 'status') && c.opcoes.length) {
+    const opcoes = inicial && !c.opcoes.includes(inicial) ? [inicial, ...c.opcoes] : c.opcoes;
+    return (
+      <>
+        <input
+          ref={(el) => {
+            entrada.current = el;
+          }}
+          list={`opcoes-${c.chave}`}
+          value={texto}
+          onChange={(e) => setTexto(e.target.value)}
+          onBlur={() => confirmar()}
+          onKeyDown={teclas}
+          className={classe}
+          aria-label={c.rotulo}
+          placeholder="Escolha ou digite…"
+        />
+        <datalist id={`opcoes-${c.chave}`}>
+          {opcoes.map((o) => (
+            <option key={o} value={o} />
+          ))}
+        </datalist>
+      </>
+    );
+  }
+  return (
+    <input
+      ref={(el) => {
+        entrada.current = el;
+      }}
+      type={c.tipo === 'data' ? 'date' : c.tipo === 'mes' ? 'month' : 'text'}
+      inputMode={c.tipo === 'moeda' || c.tipo === 'numero' ? 'decimal' : undefined}
+      value={texto}
+      maxLength={c.tipo === 'longo' ? 5000 : 500}
+      onChange={(e) => setTexto(e.target.value)}
+      onBlur={() => confirmar()}
+      onKeyDown={teclas}
+      className={classe}
+      aria-label={c.rotulo}
+    />
+  );
+}
+
+function FiltroColuna({
+  ancora,
+  coluna,
+  linhas,
+  selecionados,
+  aoMudar,
+  aoFechar,
+}: {
+  ancora: React.RefObject<HTMLElement | null>;
+  coluna: ColunaContabil;
+  linhas: LinhaContabil[];
+  selecionados: string[];
+  aoMudar: (v: string[]) => void;
+  aoFechar: () => void;
+}) {
+  const [busca, setBusca] = useState('');
+  const valores = useMemo(() => {
+    const cont = new Map<string, number>();
+    for (const l of linhas) {
+      const t = textoDoValor(coluna, valorDaCelula(l, coluna)) || '(vazio)';
+      cont.set(t, (cont.get(t) ?? 0) + 1);
+    }
+    return [...cont.entries()].sort((a, b) => comparar(a[0], b[0]));
+  }, [linhas, coluna]);
+  const visiveis = valores.filter(([v]) => !busca || normalizar(v).includes(normalizar(busca)));
+  const alternar = (v: string) => aoMudar(selecionados.includes(v) ? selecionados.filter((x) => x !== v) : [...selecionados, v]);
+
+  return (
+    <Popover ancora={ancora} aberto aoFechar={aoFechar} largura={260}>
+      <div className="border-b border-borda p-2">
+        <p className="mb-1.5 px-1 text-xs font-semibold text-texto">{coluna.rotulo}</p>
+        <input
+          autoFocus
+          value={busca}
+          onChange={(e) => setBusca(e.target.value)}
+          placeholder="Buscar valor…"
+          className="h-8 w-full rounded-md border border-borda-forte px-2 text-xs outline-none focus:border-marca-500"
+        />
+      </div>
+      <ul className="max-h-64 min-h-0 flex-1 overflow-y-auto py-1">
+        {visiveis.map(([v, n]) => (
+          <li key={v}>
+            <button onClick={() => alternar(v)} className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs hover:bg-superficie">
+              <span className={cn('flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded border', selecionados.includes(v) ? 'border-marca-600 bg-marca-600 text-white' : 'border-borda-forte')}>
+                {selecionados.includes(v) && <Check className="h-2.5 w-2.5" />}
+              </span>
+              <span className="min-w-0 flex-1 truncate">{v}</span>
+              <span className="tabular-nums text-texto-fraco">{n}</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+      {selecionados.length > 0 && (
+        <div className="border-t border-borda p-2">
+          <button onClick={() => aoMudar([])} className="flex items-center gap-1 text-xs font-medium text-marca-700 hover:underline">
+            <X className="h-3 w-3" /> Limpar filtro
+          </button>
+        </div>
+      )}
+    </Popover>
+  );
+}

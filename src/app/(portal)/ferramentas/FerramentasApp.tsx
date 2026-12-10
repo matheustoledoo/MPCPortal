@@ -113,7 +113,9 @@ export function FerramentasApp({
 
       {GRUPOS_FERRAMENTAS.map((grupo) => {
         const itens = visiveis.filter((f) => f.grupo === grupo);
-        if (itens.length === 0) return null;
+        // Calculadora com tela própria (feita pelo setor Contábil).
+        const comGanho = grupo === 'Tributos da empresa' && (!termo || 'ganho de capital imobilizado venda de bens irpj csll contábil'.includes(termo));
+        if (itens.length === 0 && !comGanho) return null;
         return (
           <section key={grupo}>
             <h2 className="mb-3 text-xs font-semibold uppercase tracking-wider text-texto-fraco">{grupo}</h2>
@@ -132,11 +134,20 @@ export function FerramentasApp({
                   </li>
                 );
               })}
+              {comGanho && (
+                <li>
+                  <Link href="/ferramentas/ganho-de-capital" className="flex h-full w-full flex-col rounded-xl border border-borda bg-superficie-elevada p-4 text-left shadow-[0_1px_2px_rgba(15,23,42,0.04)] transition hover:border-marca-300 hover:shadow-md">
+                    <span className="flex h-10 w-10 items-center justify-center rounded-lg bg-marca-50 text-marca-700"><TrendingUp className="h-5 w-5" /></span>
+                    <span className="mt-3 text-sm font-semibold text-texto">Ganho de capital — imobilizado</span>
+                    <span className="mt-1 text-xs leading-relaxed text-texto-suave">IRPJ e CSLL na venda de bens do ativo imobilizado, à vista ou a prazo, com busca na matriz do Contábil.</span>
+                  </Link>
+                </li>
+              )}
             </ul>
           </section>
         );
       })}
-      {visiveis.length === 0 && <Cartao className="p-10 text-center text-sm text-texto-suave">Nenhuma ferramenta com “{busca}”.</Cartao>}
+      {visiveis.length === 0 && !(termo && 'ganho de capital imobilizado venda de bens irpj csll contábil'.includes(termo)) && <Cartao className="p-10 text-center text-sm text-texto-suave">Nenhuma ferramenta com “{busca}”.</Cartao>}
 
       <p className="flex items-start gap-2 rounded-xl border border-borda bg-superficie px-4 py-3 text-xs leading-relaxed text-texto-suave">
         <Info className="mt-0.5 h-4 w-4 shrink-0 text-info" />

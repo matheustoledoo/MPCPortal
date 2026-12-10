@@ -507,6 +507,7 @@ altera ou apaga uma movimentação.
 | `dados.conhecimento.editar` / `.excluir` | publicar conteúdos / excluir |
 | `dados.opcoes.gerenciar` | "+ Adicionar outro" e excluir opções personalizadas |
 | `dados.planilha.colunas`, `dados.ferramentas.tabelas` | **somente administrador**: estrutura da planilha e tabelas das calculadoras |
+| `dados.contabil.admin` | administrador do Contábil (com `tela.contabil`): acessos e estrutura da planilha do Contábil |
 
 Editar registros e alterar a estrutura são coisas diferentes: quem tem
 `dados.legalizacao.editar` edita células, mas só o administrador cria, renomeia, oculta ou
@@ -514,10 +515,65 @@ exclui colunas — a política de RLS de `planilha_colunas` exige `is_admin()`.
 
 ---
 
+## Módulo Contábil (dez/2026)
+
+A antiga planilha **CHECK_LIST_MATRIZ** virou a tela `/contabil`, com as mesmas abas:
+Fechamento (matriz), Lucros e Reinf, Faturamento, Transferidas, Baixadas, Senhas — sistemas
+financeiros (restrita), Patrimônios, Legendas e Prazos de entrega.
+
+- **Matriz e cadastros ligados.** `contabil_empresas` é o cadastro principal (uma linha por
+  empresa); as demais abas são `contabil_linhas` ligadas a ele. Abas *por empresa* (Lucros e
+  Reinf, Faturamento, Senhas) mostram todas as empresas da matriz; abas *lista* (Transferidas,
+  Baixadas, Patrimônios) têm linhas livres que podem citar uma empresa.
+- **Estrutura flexível.** Abas e colunas moram em `contabil_abas` e `contabil_colunas`
+  (tipos: texto, longo, número, moeda, data, mês, lista, status, senha, soma, prazo e valor da
+  matriz). O administrador do Contábil cria, renomeia, reordena, oculta e exclui colunas e abas
+  em **Estrutura**, sem deploy.
+- **Ligação com a Legalização.** Pelo CNPJ (`contabil_empresas.empresa_id`). Empresa ativa na
+  Legalização sem cadastro no Contábil vira **pendência**: alerta amarelo na planilha, com a
+  lista e o botão Incluir. Quem cadastra uma empresa na Legalização e pode incluir no Contábil
+  recebe o popup na hora; se fechar, ela fica no alerta. Os administradores do Contábil também
+  são notificados (gatilho em `legalizacao_empresas`).
+- **Prazos das baixadas.** ECD, ECF, DEFIS/DASN-SIMEI e Reinf são calculados pelas regras da
+  aba Prazos de entrega (`calcularPrazo` em `src/lib/contabil.ts`, com testes).
+- **Calculadora de ganho de capital** em `/ferramentas/ganho-de-capital` (porte da calculadora
+  feita pelo setor), com busca na matriz do Contábil e alíquotas em `ferramentas_tabelas`
+  (`ganho_capital`).
+
+### Acessos do Contábil
+
+Na criação do usuário, quando o time é Contábil (ou a tela do Contábil está marcada), escolha
+**Colaborador do Contábil** ou **Administrador do Contábil** (`dados.contabil.admin`). O
+administrador do Contábil só ganha o Contábil: em `/contabil/acessos` ele define, para cada
+pessoa com a tela do Contábil:
+
+| O quê | Opções |
+| --- | --- |
+| Abas | quais abre (as restritas, como Senhas, só aparecem se marcadas) |
+| Colunas | por aba: edita, só vê ou oculta |
+| Empresas (linhas) | todas · só as dos responsáveis escolhidos · só empresas escolhidas |
+| Ações | editar, incluir empresas/linhas, excluir linhas, exportar, ver senhas |
+
+Quem decide é o banco: a leitura passa por `contabil_planilha()`, que já devolve só as abas,
+colunas e empresas liberadas (colunas ocultas nem saem na resposta; senhas vão mascaradas e só
+`contabil_revelar()` mostra, registrando na auditoria). As tabelas não são legíveis direto por
+quem não é administrador do Contábil.
+
+### Carga da planilha
+
+```bash
+# Planilha em data/planilhas/ (fora do Git). Gera a estrutura (migration 0034):
+npm run import:contabil -- estrutura
+# Envia estrutura e dados como administrador (recusa se a matriz já tiver empresas):
+CONTABIL_EMAIL=... CONTABIL_SENHA=... npm run import:contabil -- enviar data/planilhas/CHECK_LIST_MATRIZ_2026.xlsx
+```
+
+---
+
 ## Testes
 
 ```bash
-npm test          # calculadoras: 30 casos com valores conhecidos
+npm test          # calculadoras, ganho de capital e prazos do Contábil: 41 casos com valores conhecidos
 npm run typecheck
 npm run lint
 npm run build

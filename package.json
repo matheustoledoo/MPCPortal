@@ -14,7 +14,8 @@
     "seed:usuarios": "tsx scripts/seed-usuarios.ts",
     "import:referencias": "tsx scripts/import-referencias.ts",
     "migrations:juntar": "tsx scripts/juntar-migrations.ts",
-    "test": "tsx --test src/lib/ferramentas/calculos.test.ts"
+    "import:contabil": "tsx scripts/import-contabil.ts",
+    "test": "tsx --test src/lib/ferramentas/calculos.test.ts src/lib/ferramentas/ganho-capital.test.ts src/lib/contabil.test.ts"
   },
   "dependencies": {
     "@supabase/ssr": "^0.12.4",

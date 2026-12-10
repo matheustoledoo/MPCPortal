@@ -27,6 +27,7 @@ import {
   X,
 } from 'lucide-react';
 
+import { DialogoIncluirContabil, type EmpresaParaIncluir } from '@/components/contabil/DialogoIncluirContabil';
 import { AssistenteImportacao } from '@/components/planilha/AssistenteImportacao';
 import { BarraFerramentas } from '@/components/planilha/BarraFerramentas';
 import { CelulaEditavel } from '@/components/planilha/CelulaEditavel';
@@ -128,6 +129,7 @@ export function TabelaPlanilha({
   preferenciasIniciais = null,
   parametros = {},
   atalhos = {},
+  podeIncluirContabil = false,
 }: {
   contexto: 'legalizacao' | 'administrativo';
   podeVerAdministrativo: boolean;
@@ -150,6 +152,8 @@ export function TabelaPlanilha({
   parametros?: ParametrosIniciais;
   /** Telas ligadas à empresa que a pessoa pode abrir (atalhos no painel). */
   atalhos?: AtalhosEmpresa;
+  /** Pode incluir empresas no Contábil: ao cadastrar uma empresa aqui, oferece incluí-la lá também. */
+  podeIncluirContabil?: boolean;
 }) {
   const { avisar } = useAvisos();
   const supabase = useMemo(() => criarClienteNavegador(), []);
@@ -161,6 +165,7 @@ export function TabelaPlanilha({
   const [carregando, setCarregando] = useState(true);
   const [erro, setErro] = useState<string | null>(null);
   const [definicoes, setDefinicoes] = useState<PlanilhaColuna[]>(definicoesIniciais);
+  const [paraContabil, setParaContabil] = useState<EmpresaParaIncluir | null>(null);
 
   // Listas do banco (tributação com HÍBRIDO, status, licenças…): o que a equipe
   // adiciona com "+ Adicionar outro" aparece nas sugestões e nos filtros.
@@ -536,6 +541,15 @@ export function TabelaPlanilha({
         if (error) throw new Error(error.message);
       }
       avisar('sucesso', 'Empresa cadastrada.');
+      // Integração com o Contábil: se a empresa nova ainda não está lá, oferece incluir.
+      // Quem fechar sem incluir deixa a empresa no alerta de pendências do Contábil.
+      if (podeIncluirContabil) {
+        const { data: pendente } = await supabase.rpc('contabil_pendencias').eq('id', nova.id).maybeSingle();
+        if (pendente) {
+          const p = pendente as { id: string; razao_social: string; cnpj: string | null; cidade: string | null; tributacao: string | null };
+          setParaContabil({ id: p.id, razao_social: p.razao_social, cnpj: p.cnpj, cidade: p.cidade, tributacao: p.tributacao });
+        }
+      }
     }
 
     setPainelAberto(false);
@@ -1235,6 +1249,15 @@ export function TabelaPlanilha({
         }}
         aoSalvar={salvarPeloPainel}
       />
+
+      {podeIncluirContabil && (
+        <DialogoIncluirContabil
+          aberto={Boolean(paraContabil)}
+          empresa={paraContabil}
+          origem="legalizacao"
+          aoFechar={() => setParaContabil(null)}
+        />
+      )}
 
       <DialogoOrdenacao
         aberto={dialogoOrdenacao}

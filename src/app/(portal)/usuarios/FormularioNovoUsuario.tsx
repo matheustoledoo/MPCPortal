@@ -244,6 +244,45 @@ export function FormularioNovoUsuario({
         </div>
       ) : (
         <div className="space-y-4">
+          {(area === 'contabil' || marcadas.includes(PERMISSOES.telaContabil)) && (
+            <div className="rounded-lg border border-marca-200 bg-marca-50/60 px-3.5 py-3">
+              <p className="text-sm font-medium text-texto">Perfil no Contábil</p>
+              <p className="mb-2.5 text-xs text-texto-suave">
+                O administrador do Contábil gerencia só o Contábil: define o que cada colega vê na
+                planilha (abas, colunas e empresas) e ajusta a estrutura dela. Não ganha acesso às
+                demais telas.
+              </p>
+              <div className="grid gap-2 sm:grid-cols-2">
+                {[
+                  { admin: false, rotulo: 'Colaborador do Contábil', dica: 'Usa a planilha conforme o acesso que o administrador do Contábil definir.' },
+                  { admin: true, rotulo: 'Administrador do Contábil', dica: 'Vê tudo no Contábil e decide os acessos dos colegas.' },
+                ].map((op) => {
+                  const ativo = marcadas.includes(PERMISSOES.adminContabil) === op.admin;
+                  return (
+                    <button
+                      key={op.rotulo}
+                      type="button"
+                      onClick={() => {
+                        setTocouPermissoes(true);
+                        setMarcadas((m) => {
+                          const sem = m.filter((k) => k !== PERMISSOES.adminContabil);
+                          const comTela = sem.includes(PERMISSOES.telaContabil) ? sem : [...sem, PERMISSOES.telaContabil];
+                          return op.admin ? [...comTela, PERMISSOES.adminContabil] : comTela;
+                        });
+                      }}
+                      className={cn(
+                        'rounded-lg border px-3 py-2 text-left transition-colors',
+                        ativo ? 'border-marca-400 bg-white ring-2 ring-marca-100' : 'border-borda bg-white/60 hover:bg-white',
+                      )}
+                    >
+                      <span className="block text-sm font-medium text-texto">{op.rotulo}</span>
+                      <span className="block text-[11px] leading-snug text-texto-suave">{op.dica}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
           <div className="flex items-center justify-between gap-3">
             <div>
               <p className="text-sm font-medium text-texto">Permissões iniciais</p>
