@@ -163,6 +163,23 @@ vigência nova pela tela — sem deploy.
 Os avisos nascem no banco (gatilhos + `sincronizar_minhas_notificacoes()`), então qualquer
 tela que grava algo no nome de alguém já notifica, sem código extra no front.
 
+### Contábil: planilha descrita por dados
+
+A estrutura da CHECK_LIST_MATRIZ não está no código: `contabil_abas` e `contabil_colunas`
+descrevem abas, colunas, tipos, grupos e fórmulas (soma de colunas, prazo por regra, valor
+puxado da matriz). Os valores ficam em `dados jsonb` (`contabil_empresas` para a matriz,
+`contabil_linhas` para as demais abas), então mudar a planilha é editar linhas dessas tabelas.
+
+Toda leitura passa por `contabil_planilha(aba)` (SECURITY DEFINER), que aplica o acesso da
+pessoa (`contabil_acesso_efetivo()`) — abas, colunas ocultas ou só leitura, empresas visíveis —
+e toda escrita por `contabil_salvar`, que confere as mesmas regras. A tela não decide nada de
+permissão; só desenha o que veio.
+
+A ligação com a Legalização é pelo CNPJ (`contabil_empresas.empresa_id`); códigos internos dos
+dois setores são diferentes. `contabil_pendencias()` lista o que falta, e o gatilho
+`contabil_avisar_nova_empresa` (que nunca bloqueia o cadastro na Legalização) notifica os
+administradores do Contábil.
+
 ---
 
 ## Fluxo de autenticação

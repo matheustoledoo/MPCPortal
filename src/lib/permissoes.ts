@@ -92,6 +92,8 @@ export const PERMISSOES = {
   editarConhecimento: 'dados.conhecimento.editar',
   excluirConhecimento: 'dados.conhecimento.excluir',
   tabelasFerramentas: 'dados.ferramentas.tabelas',
+  /** Administrador só do Contábil: define acessos e estrutura da planilha do Contábil. */
+  adminContabil: 'dados.contabil.admin',
 
   gerenciarUsuarios: 'admin.usuarios.gerenciar',
   concederPermissoes: 'admin.usuarios.permissoes',
@@ -172,6 +174,11 @@ export function podeAlterarEstruturaDaPlanilha(perfil: Usuario): boolean {
   return ehAdmin(perfil);
 }
 
+/** Administrador do Contábil (ou administrador geral). O banco confere o mesmo em `contabil_sou_admin()`. */
+export function ehAdminContabil(perfil: Usuario): boolean {
+  return pode(perfil, PERMISSOES.telaContabil) && pode(perfil, PERMISSOES.adminContabil);
+}
+
 /* --- Controle Geral (processos) ------------------------------------------ */
 
 export function podeLerProcessos(perfil: Usuario): boolean {
@@ -233,6 +240,8 @@ export const ROTAS_PROTEGIDAS: { rota: string; permissao: string }[] = [
   { rota: '/auditoria', permissao: PERMISSOES.telaAuditoria },
   { rota: '/configuracoes', permissao: PERMISSOES.telaConfiguracoes },
   { rota: '/fiscal', permissao: PERMISSOES.telaFiscal },
+  // Acessos do Contábil: só o administrador do Contábil (a página confere também a tela).
+  { rota: '/contabil/acessos', permissao: PERMISSOES.adminContabil },
   { rota: '/contabil', permissao: PERMISSOES.telaContabil },
   { rota: '/departamento-pessoal', permissao: PERMISSOES.telaDp },
   { rota: '/inicio', permissao: PERMISSOES.telaInicio },
@@ -273,7 +282,9 @@ export function rotaInicial(perfil: Usuario): string {
     { rota: '/controle-legalizacao', permissao: PERMISSOES.telaProcessos },
     { rota: '/calendario', permissao: PERMISSOES.telaCalendario },
     { rota: '/fiscal', permissao: PERMISSOES.telaFiscal },
-    { rota: '/contabil', permissao: PERMISSOES.telaContabil },
+    // Acessos do Contábil: só o administrador do Contábil (a página confere também a tela).
+  { rota: '/contabil/acessos', permissao: PERMISSOES.adminContabil },
+  { rota: '/contabil', permissao: PERMISSOES.telaContabil },
     { rota: '/departamento-pessoal', permissao: PERMISSOES.telaDp },
     { rota: '/inicio', permissao: PERMISSOES.telaInicio },
   ];

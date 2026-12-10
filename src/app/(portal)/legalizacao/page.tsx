@@ -38,6 +38,14 @@ export default async function PaginaLegalizacao({
     carregarConfiguracaoPlanilha(supabase, 'legalizacao', ['legalizacao_empresas']),
   ]);
 
+  // Ao cadastrar uma empresa, quem pode incluir no Contábil recebe a oferta de incluir lá também.
+  let podeIncluirContabil = false;
+  if (pode(perfil, PERMISSOES.telaContabil) && podeCriarEmpresas(perfil)) {
+    const { data: acessoContabil } = await supabase.rpc('contabil_acesso_efetivo');
+    const a = acessoContabil as { admin?: boolean; pode_criar?: boolean } | null;
+    podeIncluirContabil = Boolean(a?.admin || a?.pode_criar);
+  }
+
   const minhasColunas = perfil.colunasEditaveis;
   const rotuloDe = (campo: string) => COLUNAS_GERAIS.find((c) => c.campo === campo)?.rotulo ?? campo;
 
@@ -80,6 +88,7 @@ export default async function PaginaLegalizacao({
           calendario: pode(perfil, PERMISSOES.telaCalendario),
         }}
         colunasEditaveis={minhasColunas}
+        podeIncluirContabil={podeIncluirContabil}
         responsaveisPorColuna={responsaveis}
         definicoesIniciais={configuracao.definicoes}
         preferenciasIniciais={configuracao.preferencias}

@@ -469,3 +469,40 @@ celular.
 - **Proteção contra senhas vazadas desligada**: ligue em *Authentication → Policies* no painel
   do Supabase (não é configurável por migration).
 
+## 9. Módulo Contábil (dezembro/2026 — migrations 0033 a 0035)
+
+### 9.1 Regras
+
+| Tabela | Leitura direta | Escrita direta |
+| --- | --- | --- |
+| `contabil_abas`, `contabil_colunas` | quem tem `tela.contabil` | só administrador do Contábil |
+| `contabil_empresas`, `contabil_linhas` | só administrador do Contábil | só administrador do Contábil |
+| `contabil_acessos` | a própria linha ou o administrador do Contábil | via `contabil_definir_acesso` |
+
+Os demais usam as RPCs (`contabil_planilha`, `contabil_salvar`, `contabil_anotar`,
+`contabil_incluir_empresa`, `contabil_incluir_linha`, `contabil_excluir`,
+`contabil_definir_categoria`, `contabil_revelar`), todas com `anon` sem `EXECUTE`.
+Administrador do Contábil = `is_admin()` ou (`tela.contabil` e `dados.contabil.admin`). Ele
+não pode restringir outro administrador, e só o administrador geral concede a tela do
+Contábil ou o perfil de administrador do Contábil (tela Usuários).
+
+A aba **Senhas — sistemas financeiros** é restrita: só aparece para quem a recebe em Acessos.
+Mesmo assim, login e senha saem mascarados em `contabil_planilha`; o valor só é devolvido por
+`contabil_revelar`, que exige "ver senhas" e grava `ADMIN_READ` na auditoria. Todas as tabelas
+do Contábil têm o gatilho `registrar_auditoria`.
+
+### 9.2 Testes executados (10/12/2026)
+
+`supabase/testes/contabil_acessos.sql`, em transação desfeita, simulando o JWT de dois
+usuários reais:
+
+- acesso padrão: vê 8 abas (sem Senhas), não lê as tabelas direto (0 linhas), não define
+  acessos, não inclui empresa, não cria coluna;
+- administrador do Contábil: `contabil_sou_admin()` verdadeiro, lista membros, define acesso;
+- membro restrito (3 abas, responsável LUZIA, RBT12 oculta, ECD só leitura): recebe 97 empresas,
+  todas da LUZIA; a coluna oculta não vem nem nos dados; gravar ECD ou RBT12 é recusado; gravar
+  OBS funciona; abrir aba não liberada é recusado; nenhuma senha em claro; revelar é recusado;
+- empresa nova na Legalização: 1 notificação criada, aparece nas pendências, sai delas ao
+  incluir, a notificação é concluída e o cadastro fica ligado.
+
+Depois do teste: nenhum acesso, permissão ou empresa de teste ficou no banco.
