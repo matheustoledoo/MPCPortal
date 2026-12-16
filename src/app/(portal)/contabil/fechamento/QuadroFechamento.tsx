@@ -7,6 +7,7 @@ import { CheckSquare, Eye, EyeOff, Grid3x3, KanbanSquare, Lock, RefreshCw, Searc
 
 import { Anel } from '@/components/contabil/Graficos';
 import { FiltroResponsavel } from '@/components/contabil/FiltroResponsavel';
+import { useContabil } from '@/components/contabil/MesContabil';
 import { usePlanilhasContabil } from '@/components/contabil/useContabil';
 import { CabecalhoPagina } from '@/components/layout/CabecalhoPagina';
 import { Botao, Carregando, Cartao, EstadoErro, EstadoVazio, cn, useAvisos } from '@/components/ui';
@@ -15,13 +16,13 @@ import {
   CLASSES_FECHAMENTO,
   MESES_CURTOS,
   classificarFechamento,
-  competenciaEmTrabalho,
   competencias,
   entraNoMes,
   naCarteira,
   resumirMes,
   type ClasseFechamento,
 } from '@/lib/contabil-painel';
+import { chaveFech, rotuloMes } from '@/lib/contabil-mes';
 import { criarClienteNavegador } from '@/lib/supabase/client';
 
 /** Valor gravado na planilha quando a empresa é solta numa coluna do quadro. */
@@ -42,15 +43,17 @@ const CABECALHO_COLUNA: Record<ClasseFechamento, string> = {
   fora: 'border-t-slate-200',
 };
 
-export function QuadroFechamento({ nome, mesInicial, responsavelInicial }: { nome: string; mesInicial: string | null; responsavelInicial: string | null }) {
-  const { dados, setDados, carregando, erro, recarregar } = usePlanilhasContabil(['fechamento']);
+export function QuadroFechamento({ nome, responsavelInicial }: { nome: string; responsavelInicial: string | null }) {
+  // O mês é o do topo do Contábil (o mesmo da planilha): o quadro grava na coluna "Fechamento" daquele mês.
+  const { mes: mesEscolhido, emTrabalho: mesEmTrabalho, mudarMes } = useContabil();
+  const { dados, setDados, carregando, erro, recarregar } = usePlanilhasContabil(['fechamento'], { competencia: mesEscolhido, serie: true });
   const { avisar } = useAvisos();
   const matriz = dados.fechamento;
   const todas = useMemo(() => matriz?.linhas ?? [], [matriz]);
   const comps = useMemo(() => competencias(matriz?.colunas ?? []), [matriz]);
-  const emTrabalho = useMemo(() => competenciaEmTrabalho(comps.map((c) => resumirMes(todas, c))), [comps, todas]);
-
-  const [mes, setMes] = useState<string | null>(mesInicial);
+  const emTrabalho = comps.find((c) => c.chave === chaveFech(mesEmTrabalho)) ?? null;
+  const mes = chaveFech(mesEscolhido);
+  const setMes = (chave: string) => mudarMes(chave.replace(/^fech_(\d{4})_(\d{2})$/, '$1-$2'));
   const [responsavel, setResponsavel] = useState<string | null>(responsavelInicial);
   const [busca, setBusca] = useState('');
   const [vista, setVista] = useState<'quadro' | 'mapa'>('quadro');
@@ -60,13 +63,10 @@ export function QuadroFechamento({ nome, mesInicial, responsavelInicial }: { nom
   const [sobre, setSobre] = useState<ClasseFechamento | null>(null);
   const [salvando, setSalvando] = useState(false);
 
-  useEffect(() => {
-    if (!mes && emTrabalho) setMes(emTrabalho.chave);
-  }, [mes, emTrabalho]);
   useEffect(() => setSelecao(new Set()), [mes]);
 
-  const comp = comps.find((c) => c.chave === mes) ?? emTrabalho;
-  const coluna = matriz?.colunas.find((c) => c.chave === comp?.chave);
+  const comp = comps.find((c) => c.chave === mes) ?? null;
+  const coluna = matriz?.colunas.find((c) => c.chave === 'fechamento');
   const podeEditar = !!coluna && !coluna.somente_leitura;
 
   const termo = normalizar(busca.trim());
@@ -112,8 +112,13 @@ export function QuadroFechamento({ nome, mesInicial, responsavelInicial }: { nom
           linhas: m.linhas.map((l) => {
             if (!alvo.includes(l.id)) return l;
             const dadosNovos = { ...l.dados };
-            if (valor === null) delete dadosNovos[comp.chave];
-            else dadosNovos[comp.chave] = valor;
+            if (valor === null) {
+              delete dadosNovos[comp.chave];
+              delete dadosNovos.fechamento;
+            } else {
+              dadosNovos[comp.chave] = valor;
+              dadosNovos.fechamento = valor;
+            }
             return { ...l, dados: dadosNovos };
           }),
         },
@@ -122,7 +127,7 @@ export function QuadroFechamento({ nome, mesInicial, responsavelInicial }: { nom
     setSalvando(true);
     const supabase = criarClienteNavegador();
     const resultados = await Promise.all(
-      alvo.map((id) => supabase.rpc('contabil_salvar', { p_aba: 'fechamento', p_alvo: 'empresa', p_id: id, p_coluna: comp.chave, p_valor: valor })),
+      alvo.map((id) => supabase.rpc('contabil_salvar', { p_aba: 'fechamento', p_alvo: 'empresa', p_id: id, p_coluna: 'fechamento', p_valor: valor, p_competencia: mesEscolhido })),
     );
     setSalvando(false);
     const falha = resultados.find((r) => r.error);
@@ -141,7 +146,7 @@ export function QuadroFechamento({ nome, mesInicial, responsavelInicial }: { nom
     <>
       <CabecalhoPagina
         titulo="Fechamento mensal"
-        descricao="Arraste cada empresa para a situação do fechamento na competência escolhida — grava direto na matriz (colunas “Posição do fechamento”). O mapa do ano mostra a carteira inteira de uma vez."
+        descricao={`Arraste cada empresa para a situação do fechamento de ${rotuloMes(mesEscolhido)} — grava na coluna “Fechamento” da planilha desse mês (é a mesma informação, nos dois lugares). O mapa do ano mostra a carteira inteira de uma vez.`}
         acoes={
           <Botao variante="fantasma" tamanho="icone" onClick={() => void recarregar()} aria-label="Atualizar" title="Atualizar">
             <RefreshCw className={cn('h-4 w-4', (carregando || salvando) && 'animate-spin')} />
@@ -152,7 +157,7 @@ export function QuadroFechamento({ nome, mesInicial, responsavelInicial }: { nom
       {!matriz ? (
         carregando ? <div className="p-7"><Carregando texto="Carregando o fechamento…" /></div> : <div className="p-7 text-sm text-texto-suave">A matriz não está liberada para você.</div>
       ) : comps.length === 0 ? (
-        <div className="p-7"><EstadoVazio titulo="Sem colunas de fechamento" descricao="As colunas “Posição do fechamento” da matriz não estão visíveis para você." /></div>
+        <div className="p-7"><EstadoVazio titulo="Sem a coluna Fechamento" descricao="A coluna “Fechamento” da matriz não está visível para você." /></div>
       ) : (
         <div className="space-y-4 p-5 sm:p-7">
           {/* Competências */}
@@ -223,7 +228,7 @@ export function QuadroFechamento({ nome, mesInicial, responsavelInicial }: { nom
 
           {!podeEditar && vista === 'quadro' && (
             <p className="inline-flex items-center gap-1.5 rounded-lg bg-superficie px-3 py-1.5 text-xs text-texto-suave">
-              <Lock className="h-3.5 w-3.5" /> Esta coluna está só para leitura para você — o quadro mostra, mas não move.
+              <Lock className="h-3.5 w-3.5" /> {matriz.travada ? `${rotuloMes(mesEscolhido, true)} está travado pelo administrador do Contábil` : 'A coluna Fechamento está só para leitura para você'} — o quadro mostra, mas não move.
             </p>
           )}
 

@@ -151,7 +151,7 @@ src/
 │   │   ├── referencias/          # "Consultas por cidade": todos os municípios do Brasil
 │   │   ├── perfil/
 │   │   ├── configuracoes/
-│   │   ├── contabil/                 # módulo Contábil (painel, planilha, fechamento, obrigações, empresas, acessos)
+│   │   ├── contabil/                 # módulo Contábil (painel, planilha, fechamento, obrigações, ficha 360, acessos)
 │   │   └── fiscal|departamento-pessoal/   # módulos futuros
 │   ├── api/admin/usuarios/       # criação de conta e reset de senha (service_role)
 │   ├── api/exportar-processos/   # .xlsx no mesmo layout do CONTROLE_GERAL
@@ -549,10 +549,9 @@ topo de todas as telas (`src/app/(portal)/contabil/layout.tsx` + `NavegacaoConta
 | Tela | Rota | O que faz |
 | --- | --- | --- |
 | Painel do Contábil | `/contabil/painel` | KPIs da carteira, fechamento mês a mês, mês em trabalho, carteira por responsável, conciliações, faturamento lançado, composição e o **Radar** (prazos de encerramento, próxima Reinf, limite MEI/Simples, divergências com a Legalização, empresas sem responsável, meses em aberto). Filtro "Minha carteira" / por responsável. |
-| Planilha Contábil | `/contabil` | a planilha com todas as abas (guias com ícone); painel da linha com atalho para a Ficha 360. |
-| Fechamento mensal | `/contabil/fechamento` | quadro (kanban) por competência: arrastar ou mover em lote grava na coluna de fechamento da matriz (`contabil_salvar`); mapa do ano da carteira inteira. |
-| Obrigações e prazos | `/contabil/obrigacoes` | linha do tempo das declarações de encerramento (DEFIS/DASN-SIMEI, ECD, ECF) com "Marcar entregue", trimestres da Reinf e obrigações anuais. |
-| Empresas do Contábil | `/contabil/empresas` | carteira em cartões com busca, situação, responsável, tributação e a faixa dos 12 meses. |
+| Planilha Contábil | `/contabil` | a planilha do mês escolhido, com todas as abas; barra de rolagem também no topo, fórmulas nas células, importar/exportar Excel, abas de referência (Legendas, Prazos de entrega) editáveis e confirmação de cada alteração. Antiga `/contabil/empresas` redireciona para cá. |
+| Fechamento mensal | `/contabil/fechamento` | quadro (kanban) do mês escolhido: grava na coluna "Fechamento" daquele mês — o mesmo dado da planilha; mapa do ano da carteira inteira. |
+| Obrigações e prazos | `/contabil/obrigacoes` | obrigações da equipe (criar/editar/concluir, ligadas à célula de origem, ao Calendário e a Tarefas), declarações de encerramento, trimestres da Reinf (prazos editáveis pelo admin) e obrigações anuais. |
 | Ficha 360 | `/contabil/empresas/[id]` | tudo da empresa em todas as abas liberadas (`contabil_ficha()`), cadastro da Legalização, processos, tarefas e histórico de alterações; imprimível. |
 | Ganho de capital | `/contabil/ganho-de-capital` | a calculadora dentro do módulo (tabelas via `contabil_tabelas()`). |
 | Acessos do Contábil | `/contabil/acessos` | só o administrador do Contábil. |
@@ -569,6 +568,39 @@ topo de todas as telas (`src/app/(portal)/contabil/layout.tsx` + `NavegacaoConta
 As regras de classificação ficam em `src/lib/contabil-painel.ts` (com testes) e são espelhadas em SQL
 (`contabil_classe_fechamento`). Os alertas de limite e os prazos calculados são **para conferência** —
 a decisão é do setor.
+
+### Contábil por mês (migration 0037)
+
+Cada página do Contábil trabalha num **mês** (seletor no topo, `?mes=AAAA-MM`, padrão = mês em
+trabalho, `contabil_mes_em_trabalho()`). Cada coluna tem um **escopo**:
+
+| Escopo | Onde fica o valor | Exemplos |
+| --- | --- | --- |
+| `cadastro` | uma vez por empresa (`contabil_empresas`/`contabil_linhas`) | código, tributação, observações |
+| `mensal` | `contabil_valores` com `periodo = 'AAAA-MM'` — cada mês começa zerado | fechamento, conciliações, faturamento |
+| `trimestral` | `periodo = 'AAAA-TN'` | Reinf |
+| `anual` | `periodo = 'AAAA'` | ECD, ECF, livros |
+| `legado` | colunas antigas `fech_AAAA_MM`, `fat_…`, `dist_…`, `reinf_Ntri` — mantidas e espelhadas em `contabil_valores` | — |
+
+O administrador do Contábil muda o escopo de uma coluna na Estrutura (`contabil_mudar_escopo`) e
+trava/destrava meses fechados (`contabil_travar_mes`): mês travado recusa gravação nas colunas por
+período. Os meses anteriores continuam guardados. Painel, Fechamento e Obrigações leem a série do
+ano (`contabil_serie`) e por isso batem com a planilha do mês.
+
+**Fórmulas:** qualquer célula editável aceita `=` no estilo do Excel em português
+(`=[Faturamento]*0,1`, `=SE([Fechamento]="ENCERRADO";"OK";"PENDENTE")`), referenciando colunas da
+mesma linha pelo nome. O banco guarda `{f, v}`; quando uma célula muda, as fórmulas que dependem
+dela são recalculadas (`src/lib/contabil-formulas.ts`, com testes).
+
+**Importar:** botão Importar na planilha (Excel/CSV): reconhece as colunas pelo cabeçalho e as
+empresas por CNPJ/código/razão social, mostra a prévia e grava no mês escolhido
+(`contabil_salvar_lote`). Empresas não encontradas são listadas, não criadas.
+
+**Responsáveis são usuários.** `contabil_empresas.responsavel_id` aponta para o usuário; quem tem
+o time Contábil ou a tela do Contábil aparece sozinho no Painel, no Fechamento e nos filtros
+(`contabil_pessoas()`). O Painel tem a **Conferência** planilha × usuários. Quando alguém sai,
+**Acessos → Substituir funções** passa a carteira (e as obrigações pendentes) para uma pessoa,
+distribui de forma equilibrada ou empresa por empresa (`contabil_transferir_carteira`).
 
 ### Acessos do Contábil
 

@@ -1,14 +1,17 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 
 import Link from 'next/link';
-import { CalendarDays, CheckCircle2, ChevronDown, Clock, FileCheck2, Info, RefreshCw, TriangleAlert } from 'lucide-react';
+import { CalendarDays, CheckCircle2, ChevronDown, Clock, FileCheck2, Info, ListPlus, Pencil, RefreshCw, TriangleAlert } from 'lucide-react';
 
+import { ObrigacoesEditaveis, rascunhoVazio, type RascunhoObrigacao } from '@/app/(portal)/contabil/obrigacoes/ObrigacoesEditaveis';
+import { useContabil } from '@/components/contabil/MesContabil';
 import { usePlanilhasContabil } from '@/components/contabil/useContabil';
 import { CabecalhoPagina } from '@/components/layout/CabecalhoPagina';
-import { Botao, CabecalhoCartao, Carregando, Cartao, EstadoErro, cn, useAvisos } from '@/components/ui';
-import { tomDoStatus } from '@/lib/contabil';
+import { Botao, CabecalhoCartao, Campo, Carregando, Cartao, EstadoErro, Modal, cn, useAvisos } from '@/components/ui';
+import { tomDoStatus, type LinhaContabil } from '@/lib/contabil';
+import { anoDe, rotuloMes } from '@/lib/contabil-mes';
 import {
   MESES_EXTENSO,
   contarPor,
@@ -32,8 +35,30 @@ const COLUNA_ENTREGA = { defis: 'defis_entregue', ecd: 'ecd_entregue', ecf: 'ecf
 const dataBr = (iso: string) => iso.split('-').reverse().join('/');
 
 export function ObrigacoesContabil({ podeCalendario }: { podeCalendario: boolean }) {
-  const { dados, setDados, carregando, erro, recarregar } = usePlanilhasContabil(['baixadas', 'lucros_reinf', 'fechamento']);
+  const { mes, admin, confirmar } = useContabil();
+  const { dados, setDados, carregando, erro, recarregar } = usePlanilhasContabil(['baixadas', 'lucros_reinf', 'fechamento'], { competencia: mes, serie: true });
   const { avisar } = useAvisos();
+  const [rascunho, setRascunho] = useState<RascunhoObrigacao | null>(null);
+  const [editandoPrazos, setEditandoPrazos] = useState(false);
+  const limparRascunho = useCallback(() => setRascunho(null), []);
+  const podeObrigacao = !!(dados.fechamento ?? dados.baixadas ?? dados.lucros_reinf)?.acesso.pode_editar || admin;
+
+  /** Abre o cadastro de obrigação já preenchido a partir de um prazo calculado. */
+  function acompanhar(p: { titulo: string; vencimento: string; linha: LinhaContabil; aba: string; coluna: string; competencia?: string; categoria?: string }) {
+    setRascunho({
+      ...rascunhoVazio(mes),
+      titulo: p.titulo,
+      categoria: p.categoria ?? 'Federal',
+      empresa_id: p.linha.empresa_id,
+      empresa_nome: String(p.linha.razao_social ?? p.linha.dados.razao_social ?? p.linha.dados.empresa ?? '') || null,
+      competencia: p.competencia ?? mes,
+      vencimento: p.vencimento,
+      origem_aba: p.aba,
+      origem_coluna: p.coluna,
+      origem_linha_id: p.aba === 'baixadas' ? (p.linha.linha_id ?? p.linha.id) : null,
+    });
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
   const [filtro, setFiltro] = useState<SituacaoPrazo | 'abertos'>('abertos');
   const [reinfAberto, setReinfAberto] = useState<string | null>(null);
   const hoje = hojeIso();
@@ -69,7 +94,13 @@ export function ObrigacoesContabil({ podeCalendario }: { podeCalendario: boolean
   async function marcarEntregue(p: PrazoEncerramento) {
     const coluna = COLUNA_ENTREGA[p.regra];
     const valor = `ENTREGUE EM ${dataBr(hoje)}`;
-    const { error } = await criarClienteNavegador().rpc('contabil_salvar', { p_aba: 'baixadas', p_alvo: 'linha', p_id: p.linha.id, p_coluna: coluna, p_valor: valor });
+    const ok = await confirmar({
+      titulo: `Marcar ${p.declaracao} como entregue?`,
+      mensagem: `A aba Baixadas recebe “${valor}” para ${String(p.linha.dados.razao_social ?? '')} e o Calendário é atualizado.`,
+      rotuloConfirmar: 'Marcar entregue',
+    });
+    if (!ok) return;
+    const { error } = await criarClienteNavegador().rpc('contabil_salvar', { p_aba: 'baixadas', p_alvo: 'linha', p_id: p.linha.id, p_coluna: coluna, p_valor: valor, p_competencia: mes });
     if (error) {
       avisar('erro', error.message);
       return;
@@ -88,7 +119,7 @@ export function ObrigacoesContabil({ podeCalendario }: { podeCalendario: boolean
     <>
       <CabecalhoPagina
         titulo="Obrigações e prazos"
-        descricao="Declarações de encerramento das empresas baixadas, Reinf trimestral e a posição das obrigações anuais — tudo calculado a partir da planilha."
+        descricao={`Obrigações da equipe (editáveis, ligadas à planilha, ao Calendário e a Tarefas), declarações de encerramento das baixadas, Reinf do trimestre e obrigações anuais de ${anoDe(mes)} — tudo no mês escolhido no topo (${rotuloMes(mes)}).`}
         acoes={
           <>
             <Botao variante="fantasma" tamanho="icone" onClick={() => void recarregar()} aria-label="Atualizar" title="Atualizar">
@@ -107,6 +138,8 @@ export function ObrigacoesContabil({ podeCalendario }: { podeCalendario: boolean
         <div className="p-7"><Carregando texto="Calculando os prazos…" /></div>
       ) : (
         <div className="space-y-5 p-5 sm:p-7">
+          <ObrigacoesEditaveis planilhas={dados} podeEditar={podeObrigacao} rascunhoExterno={rascunho} aoUsarRascunho={limparRascunho} />
+
           {dados.baixadas && (
             <Cartao>
               <CabecalhoCartao
@@ -172,6 +205,25 @@ export function ObrigacoesContabil({ podeCalendario }: { podeCalendario: boolean
                                   <Icone className="h-3.5 w-3.5" />
                                   {p.situacao === 'vencido' ? `Vencido há ${-p.dias}d` : p.situacao === 'proximo' ? (p.dias === 0 ? 'Vence hoje' : `Vence em ${p.dias}d`) : s.rotulo}
                                 </span>
+                                {p.situacao !== 'entregue' && podeObrigacao && (
+                                  <Botao
+                                    tamanho="sm"
+                                    variante="sutil"
+                                    title="Criar uma obrigação (com tarefa, se quiser) que acompanha este prazo"
+                                    onClick={() =>
+                                      acompanhar({
+                                        titulo: `${p.declaracao} de encerramento`,
+                                        vencimento: p.data,
+                                        linha: p.linha,
+                                        aba: 'baixadas',
+                                        coluna: COLUNA_ENTREGA[p.regra],
+                                        competencia: p.data.slice(0, 7),
+                                      })
+                                    }
+                                  >
+                                    <ListPlus className="h-4 w-4" /> Acompanhar
+                                  </Botao>
+                                )}
                                 {p.situacao !== 'entregue' && podeMarcar(p.regra) && (
                                   <Botao tamanho="sm" variante="secundario" onClick={() => void marcarEntregue(p)}>
                                     <FileCheck2 className="h-4 w-4" /> Marcar entregue
@@ -196,7 +248,17 @@ export function ObrigacoesContabil({ podeCalendario }: { podeCalendario: boolean
           {reinf.length > 0 && (
             <Cartao>
               <div id="reinf" className="scroll-mt-20" />
-              <CabecalhoCartao titulo="EFD-Reinf — distribuição de lucros, por trimestre" descricao="Carteira em andamento. O prazo é o que está no título de cada grupo da aba Lucros e Reinf." />
+              <CabecalhoCartao
+                titulo={`EFD-Reinf — distribuição de lucros, por trimestre de ${anoDe(mes)}`}
+                descricao="Carteira em andamento, coluna “Reinf” de cada trimestre na aba Lucros e Reinf. Os prazos são os cadastrados pelo administrador do Contábil."
+                acoes={
+                  admin ? (
+                    <Botao tamanho="sm" variante="sutil" onClick={() => setEditandoPrazos(true)}>
+                      <Pencil className="h-4 w-4" /> Prazos
+                    </Botao>
+                  ) : undefined
+                }
+              />
               <div className="grid gap-px bg-borda sm:grid-cols-2 xl:grid-cols-4">
                 {reinf.map((r) => {
                   const total = r.entregue + r.pendente + r.naoSeAplica + r.semMarcacao;
@@ -232,8 +294,23 @@ export function ObrigacoesContabil({ podeCalendario }: { podeCalendario: boolean
                             <ul className="mt-2 max-h-48 space-y-1 overflow-y-auto">
                               {r.pendentes.map((l) => (
                                 <li key={l.id} className="flex items-center justify-between gap-2 text-xs">
-                                  <Link href={`/contabil/empresas/${l.empresa_id}`} className="truncate text-texto hover:text-marca-700">{l.razao_social}</Link>
-                                  <span className={cn('shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold', tomDoStatus(l.dados[r.chave]))}>{String(l.dados[r.chave])}</span>
+                                  <Link href={`/contabil/empresas/${l.empresa_id}?mes=${mes}`} className="truncate text-texto hover:text-marca-700">{l.razao_social}</Link>
+                                  <span className="flex shrink-0 items-center gap-1">
+                                    <span className={cn('rounded px-1.5 py-0.5 text-[10px] font-semibold', tomDoStatus(l.dados[r.chave]))}>{String(l.dados[r.chave])}</span>
+                                    {podeObrigacao && r.prazo && (
+                                      <button
+                                        type="button"
+                                        title="Acompanhar como obrigação"
+                                        className="rounded p-0.5 text-texto-fraco hover:bg-marca-50 hover:text-marca-700"
+                                        onClick={() => {
+                                          const tri = Number(r.chave.match(/\d/)?.[0] ?? 1);
+                                          acompanhar({ titulo: r.rotulo, vencimento: r.prazo!, linha: l, aba: 'lucros_reinf', coluna: 'reinf', competencia: `${anoDe(mes)}-${String(tri * 3).padStart(2, '0')}` });
+                                        }}
+                                      >
+                                        <ListPlus className="h-3.5 w-3.5" />
+                                      </button>
+                                    )}
+                                  </span>
                                 </li>
                               ))}
                             </ul>
@@ -249,7 +326,7 @@ export function ObrigacoesContabil({ podeCalendario }: { podeCalendario: boolean
 
           {anuais.length > 0 && (
             <Cartao>
-              <CabecalhoCartao titulo="Obrigações anuais da carteira" descricao="Como a matriz marca ECD, ECF, livros e declaração de responsabilidade (grupo “Anuais — vide manual”). Prazos anuais: consulte o manual de cada obrigação." />
+              <CabecalhoCartao titulo={`Obrigações anuais da carteira — ${anoDe(mes)}`} descricao="Como a matriz marca ECD, ECF, livros e declaração de responsabilidade no ano escolhido (grupo “Anuais — vide manual”). Prazos anuais: consulte o manual de cada obrigação." />
               <div className="grid gap-px bg-borda sm:grid-cols-2 xl:grid-cols-4">
                 {anuais.map(({ coluna, valores }) => (
                   <div key={coluna.chave} className="bg-white p-5">
@@ -268,6 +345,57 @@ export function ObrigacoesContabil({ podeCalendario }: { podeCalendario: boolean
           )}
         </div>
       )}
+      {editandoPrazos && dados.lucros_reinf && (
+        <PrazosReinf
+          ano={anoDe(mes)}
+          atuais={dados.lucros_reinf.aba.config?.prazos_trimestre ?? {}}
+          aoFechar={() => setEditandoPrazos(false)}
+          aoSalvar={() => {
+            setEditandoPrazos(false);
+            void recarregar();
+          }}
+        />
+      )}
     </>
+  );
+}
+
+/** Prazos da EFD-Reinf por trimestre (config da aba Lucros e Reinf). Só o administrador do Contábil. */
+function PrazosReinf({ ano, atuais, aoFechar, aoSalvar }: { ano: number; atuais: Record<string, string>; aoFechar: () => void; aoSalvar: () => void }) {
+  const { avisar } = useAvisos();
+  const { confirmar } = useContabil();
+  const [prazos, setPrazos] = useState<Record<string, string>>(() => ({ ...atuais }));
+  const [salvando, setSalvando] = useState(false);
+  async function salvar() {
+    const ok = await confirmar({ titulo: 'Salvar os prazos da Reinf?', mensagem: `Os prazos de ${ano} passam a valer no Painel e nesta tela para toda a equipe.`, rotuloConfirmar: 'Salvar' });
+    if (!ok) return;
+    setSalvando(true);
+    const limpos = Object.fromEntries(Object.entries(prazos).filter(([, v]) => /^\d{4}-\d{2}-\d{2}$/.test(v)));
+    const { error } = await criarClienteNavegador().rpc('contabil_salvar_config', { p_aba: 'lucros_reinf', p_config: { prazos_trimestre: limpos } });
+    setSalvando(false);
+    if (error) return avisar('erro', error.message);
+    avisar('sucesso', 'Prazos da Reinf salvos.');
+    aoSalvar();
+  }
+  return (
+    <Modal
+      aberto
+      aoFechar={aoFechar}
+      titulo={`Prazos da EFD-Reinf — ${ano}`}
+      descricao="Data de entrega de cada trimestre. Confira no calendário oficial da Receita: o portal não calcula esse prazo."
+      rodape={
+        <>
+          <Botao variante="secundario" onClick={aoFechar}>Cancelar</Botao>
+          <Botao onClick={() => void salvar()} carregando={salvando}>Salvar</Botao>
+        </>
+      }
+    >
+      <div className="grid gap-3 sm:grid-cols-2">
+        {[1, 2, 3, 4].map((t) => {
+          const k = `${ano}-T${t}`;
+          return <Campo key={k} rotulo={`${t}º trimestre`} type="date" value={prazos[k] ?? ''} onChange={(e) => setPrazos((p) => ({ ...p, [k]: e.target.value }))} />;
+        })}
+      </div>
+    </Modal>
   );
 }

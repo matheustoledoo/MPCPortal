@@ -180,13 +180,28 @@ dois setores são diferentes. `contabil_pendencias()` lista o que falta, e o gat
 `contabil_avisar_nova_empresa` (que nunca bloqueia o cadastro na Legalização) notifica os
 administradores do Contábil.
 
-As telas do módulo (`/contabil/painel`, `/fechamento`, `/obrigacoes`, `/empresas`,
-`/empresas/[id]`) carregam as abas pelo mesmo `contabil_planilha` (hook `usePlanilhasContabil`) e
+As telas do módulo (`/contabil/painel`, `/fechamento`, `/obrigacoes`, `/empresas/[id]`) carregam as abas pelo mesmo `contabil_planilha` (hook `usePlanilhasContabil`) e
 calculam os indicadores no navegador com funções puras de `src/lib/contabil-painel.ts`
 (testadas). Quando o número precisa existir fora do módulo (Início, agenda), a mesma regra está
 em SQL (`contabil_classe_fechamento`, `contabil_prazos_baixada`, `contabil_resumo`). Os prazos de
 encerramento viram eventos da agenda central pelo gatilho `trg_contabil_agenda`, no mesmo padrão
 dos outros módulos (`agenda_publicar`, módulo `contabil`).
+
+**Por mês (migration 0037).** O mês vem da URL (`?mes=AAAA-MM`) e é distribuído pelo
+`ProvedorContabil` (`src/components/contabil/MesContabil.tsx`) a todas as telas do módulo. Cada
+coluna tem um escopo (cadastro, mensal, trimestral, anual, legado); valores por período moram em
+`contabil_valores (aba, empresa, periodo)`. `contabil_planilha(aba, mes)` devolve a planilha
+daquele mês já com o valor do período de cada coluna. Para não reescrever os indicadores,
+`aplicarSerie()` (`src/lib/contabil-mes.ts`) monta, a partir de `contabil_serie`, as colunas no
+formato antigo (`fech_AAAA_MM`, `fat_…`, `dist_…`, `reinf_Ntri`) e as funções de
+`contabil-painel.ts` continuam as mesmas — por isso Painel, Fechamento e Obrigações batem com a
+planilha do mês. Fórmulas de célula usam o analisador da Legalização (`src/lib/planilha/formulas`)
+por meio de `src/lib/contabil-formulas.ts`.
+
+Responsáveis são usuários (`contabil_empresas.responsavel_id`); um gatilho mantém o texto antigo
+`responsavel` sincronizado com o nome. Obrigações (`contabil_obrigacoes`) publicam na agenda,
+criam tarefas e, ao concluir, gravam o valor combinado na célula de origem; concluir a tarefa
+conclui a obrigação e vice-versa.
 
 ---
 

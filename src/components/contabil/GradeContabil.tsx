@@ -2,7 +2,7 @@
 
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
-import { ArrowDown, ArrowUp, Check, Eye, Filter, Lock, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, Check, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Eye, Filter, Lock, X } from 'lucide-react';
 
 import { Popover, cn } from '@/components/ui';
 import {
@@ -17,6 +17,7 @@ import {
   type LinhaContabil,
   type ValorCelula,
 } from '@/lib/contabil';
+import { ehFormula } from '@/lib/contabil-formulas';
 
 const ALTURA_LINHA = 34;
 const LARGURA_MARCA = 34;
@@ -29,6 +30,10 @@ export interface FiltrosColuna {
  * Grade da planilha do Contábil: cabeçalho em dois níveis (grupo e coluna),
  * colunas fixas à esquerda, edição na célula e só as linhas visíveis
  * desenhadas (são ~400 empresas × ~60 colunas).
+ *
+ * Em cima da grade fica uma barra de navegação horizontal (rolagem
+ * sincronizada com a de baixo, botões e "ir para o grupo"). Células com
+ * fórmula mostram o resultado e um "ƒ"; ao editar, aparece a fórmula.
  */
 export function GradeContabil({
   colunas,
@@ -48,13 +53,17 @@ export function GradeContabil({
   aoOrdenar: (o: { chave: string; asc: boolean } | null) => void;
   filtros: FiltrosColuna;
   aoFiltrar: (chave: string, valores: string[]) => void;
-  aoSalvar: (linha: LinhaContabil, coluna: ColunaContabil, valor: ValorCelula) => Promise<void>;
+  aoSalvar: (linha: LinhaContabil, coluna: ColunaContabil, valor: ValorCelula) => Promise<unknown>;
   aoAbrirLinha: (linha: LinhaContabil) => void;
   aoRevelar: (linha: LinhaContabil, coluna: ColunaContabil) => Promise<string | null>;
   linhaEmDestaque?: string | null;
 }) {
   const rolagem = useRef<HTMLDivElement>(null);
+  const barraTopo = useRef<HTMLDivElement>(null);
+  const sincronizando = useRef(false);
   const [topo, setTopo] = useState(0);
+  const [esquerda, setEsquerda] = useState(0);
+  const [larguraVisivel, setLarguraVisivel] = useState(1000);
   const [altura, setAltura] = useState(600);
   const [filtroAberto, setFiltroAberto] = useState<string | null>(null);
   const ancoras = useRef<Record<string, HTMLButtonElement | null>>({});
@@ -62,7 +71,10 @@ export function GradeContabil({
   useLayoutEffect(() => {
     const el = rolagem.current;
     if (!el) return;
-    const medir = () => setAltura(el.clientHeight);
+    const medir = () => {
+      setAltura(el.clientHeight);
+      setLarguraVisivel(el.clientWidth);
+    };
     medir();
     const ro = new ResizeObserver(medir);
     ro.observe(el);
@@ -102,13 +114,97 @@ export function GradeContabil({
   }, [colunas]);
 
   const larguraTotal = LARGURA_MARCA + colunas.reduce((s, c) => s + c.largura, 0);
+  const larguraFixas = LARGURA_MARCA + colunas.filter((c) => c.fixa).reduce((s, c) => s + c.largura, 0);
+
+  // Início (x) de cada grupo de colunas, para o "ir para".
+  const inicioGrupos = useMemo(() => {
+    const lista: { nome: string; x: number }[] = [];
+    let x = LARGURA_MARCA;
+    for (const c of colunas) {
+      if (!c.fixa && c.grupo && !lista.some((g) => g.nome === c.grupo)) lista.push({ nome: c.grupo, x });
+      x += c.largura;
+    }
+    return lista;
+  }, [colunas]);
+
+  function rolarPara(x: number) {
+    const el = rolagem.current;
+    if (!el) return;
+    el.scrollTo({ left: Math.max(0, x), behavior: 'smooth' });
+  }
+  const passo = Math.max(200, (larguraVisivel - larguraFixas) * 0.8);
+  const podeRolar = larguraTotal > larguraVisivel + 2;
+  const grupoAtual = [...inicioGrupos].reverse().find((g) => g.x - larguraFixas <= esquerda + 4)?.nome ?? '';
   const primeira = Math.max(0, Math.floor(topo / ALTURA_LINHA) - 8);
   const ultima = Math.min(linhas.length, Math.ceil((topo + altura) / ALTURA_LINHA) + 8);
 
   return (
+    <div className="flex min-h-0 flex-1 flex-col">
+    {podeRolar && (
+      <div className="sem-impressao flex items-center gap-1 border-b border-borda bg-slate-50 px-2 py-1">
+        <button type="button" onClick={() => rolarPara(0)} className="rounded p-1 text-texto-suave hover:bg-white hover:text-texto disabled:opacity-40" disabled={esquerda <= 0} aria-label="Ir para o começo" title="Ir para o começo">
+          <ChevronsLeft className="h-4 w-4" />
+        </button>
+        <button type="button" onClick={() => rolarPara(esquerda - passo)} className="rounded p-1 text-texto-suave hover:bg-white hover:text-texto disabled:opacity-40" disabled={esquerda <= 0} aria-label="Rolar para a esquerda" title="Rolar para a esquerda">
+          <ChevronLeft className="h-4 w-4" />
+        </button>
+        <div
+          ref={barraTopo}
+          onScroll={(e) => {
+            if (sincronizando.current) {
+              sincronizando.current = false;
+              return;
+            }
+            if (rolagem.current && rolagem.current.scrollLeft !== e.currentTarget.scrollLeft) {
+              sincronizando.current = true;
+              rolagem.current.scrollLeft = e.currentTarget.scrollLeft;
+            }
+          }}
+          className="barra-rolagem-topo min-w-0 flex-1 overflow-x-auto overflow-y-hidden"
+          style={{ height: 14 }}
+          aria-label="Barra de rolagem horizontal"
+        >
+          <div style={{ width: larguraTotal, height: 1 }} />
+        </div>
+        <button type="button" onClick={() => rolarPara(esquerda + passo)} className="rounded p-1 text-texto-suave hover:bg-white hover:text-texto disabled:opacity-40" disabled={esquerda + larguraVisivel >= larguraTotal - 2} aria-label="Rolar para a direita" title="Rolar para a direita">
+          <ChevronRight className="h-4 w-4" />
+        </button>
+        <button type="button" onClick={() => rolarPara(larguraTotal)} className="rounded p-1 text-texto-suave hover:bg-white hover:text-texto disabled:opacity-40" disabled={esquerda + larguraVisivel >= larguraTotal - 2} aria-label="Ir para o fim" title="Ir para o fim">
+          <ChevronsRight className="h-4 w-4" />
+        </button>
+        {inicioGrupos.length > 1 && (
+          <select
+            value={grupoAtual}
+            onChange={(e) => {
+              const g = inicioGrupos.find((x) => x.nome === e.target.value);
+              if (g) rolarPara(g.x - larguraFixas);
+            }}
+            className="ml-1 h-7 max-w-52 rounded-md border border-borda bg-white px-1.5 text-[11px] text-texto"
+            aria-label="Ir para o grupo de colunas"
+            title="Ir para o grupo de colunas"
+          >
+            <option value="">Ir para…</option>
+            {inicioGrupos.map((g) => (
+              <option key={g.nome} value={g.nome}>{g.nome}</option>
+            ))}
+          </select>
+        )}
+      </div>
+    )}
     <div
       ref={rolagem}
-      onScroll={(e) => setTopo(e.currentTarget.scrollTop)}
+      onScroll={(e) => {
+        setTopo(e.currentTarget.scrollTop);
+        setEsquerda(e.currentTarget.scrollLeft);
+        if (sincronizando.current) {
+          sincronizando.current = false;
+          return;
+        }
+        if (barraTopo.current && barraTopo.current.scrollLeft !== e.currentTarget.scrollLeft) {
+          sincronizando.current = true;
+          barraTopo.current.scrollLeft = e.currentTarget.scrollLeft;
+        }
+      }}
       className="relative min-h-0 flex-1 overflow-auto bg-white"
       role="grid"
       aria-rowcount={linhas.length}
@@ -200,6 +296,7 @@ export function GradeContabil({
         />
       )}
     </div>
+    </div>
   );
 }
 
@@ -222,7 +319,7 @@ const LinhaGrade = memo(function LinhaGrade({
   esquerdas: Record<string, number>;
   largura: number;
   destaque: boolean;
-  aoSalvar: (linha: LinhaContabil, coluna: ColunaContabil, valor: ValorCelula) => Promise<void>;
+  aoSalvar: (linha: LinhaContabil, coluna: ColunaContabil, valor: ValorCelula) => Promise<unknown>;
   aoAbrir: (linha: LinhaContabil) => void;
   aoRevelar: (linha: LinhaContabil, coluna: ColunaContabil) => Promise<string | null>;
 }) {
@@ -271,7 +368,7 @@ function Celula({
   coluna: ColunaContabil;
   esquerda?: number;
   fundo: string;
-  aoSalvar: (linha: LinhaContabil, coluna: ColunaContabil, valor: ValorCelula) => Promise<void>;
+  aoSalvar: (linha: LinhaContabil, coluna: ColunaContabil, valor: ValorCelula) => Promise<unknown>;
   aoRevelar: (linha: LinhaContabil, coluna: ColunaContabil) => Promise<string | null>;
 }) {
   const [editando, setEditando] = useState(false);
@@ -279,7 +376,8 @@ function Celula({
   const valor = valorDaCelula(linha, c);
   const texto = textoDoValor(c, valor);
   const nota = linha.notas?.[c.chave];
-  const editavel = !c.somente_leitura && !['soma', 'prazo', 'referencia'].includes(c.tipo);
+  const formula = linha.formulas?.[c.chave];
+  const editavel = !c.somente_leitura && !['soma', 'prazo', 'referencia', 'acumulado'].includes(c.tipo);
   const estilo = { width: c.largura, left: esquerda, background: esquerda !== undefined ? fundo : undefined } as React.CSSProperties;
 
   useEffect(() => {
@@ -294,8 +392,14 @@ function Celula({
         <EditorCelula
           coluna={c}
           valor={valor}
+          formula={formula}
           aoConfirmar={async (v) => {
             setEditando(false);
+            if (formula && v === formula) return;
+            if (formula && v === null) {
+              await aoSalvar(linha, c, null);
+              return;
+            }
             if (v !== valor && !(v === null && (valor === null || valor === ''))) await aoSalvar(linha, c, v);
           }}
           aoCancelar={() => setEditando(false)}
@@ -344,8 +448,9 @@ function Celula({
         esquerda !== undefined && 'sticky z-[4] border-r-borda',
         editavel ? 'cursor-cell hover:bg-marca-50/40' : 'cursor-default',
       )}
-      title={[texto, nota ? `Nota: ${nota}` : '', c.tipo === 'prazo' && texto ? 'Calculado pela data da baixa e pela tributação' : ''].filter(Boolean).join('\n') || undefined}
+      title={[texto, formula ? `Fórmula: ${formula}` : '', nota ? `Nota: ${nota}` : '', c.tipo === 'prazo' && texto ? 'Calculado pela data da baixa e pela tributação' : ''].filter(Boolean).join('\n') || undefined}
     >
+      {formula && <span className="mr-1 shrink-0 font-serif text-[11px] italic text-marca-600" aria-label="Célula com fórmula">ƒ</span>}
       {conteudo}
       {nota && <span className="absolute right-0 top-0 h-0 w-0 border-l-[7px] border-t-[7px] border-l-transparent border-t-alerta" aria-label="Tem nota" />}
     </div>
@@ -355,15 +460,17 @@ function Celula({
 function EditorCelula({
   coluna: c,
   valor,
+  formula,
   aoConfirmar,
   aoCancelar,
 }: {
   coluna: ColunaContabil;
   valor: ValorCelula;
+  formula?: string;
   aoConfirmar: (v: ValorCelula) => void;
   aoCancelar: () => void;
 }) {
-  const inicial = valor === null || valor === undefined ? '' : c.tipo === 'moeda' && typeof valor === 'number' ? String(valor).replace('.', ',') : String(valor);
+  const inicial = formula ?? (valor === null || valor === undefined ? '' : c.tipo === 'moeda' && typeof valor === 'number' ? String(valor).replace('.', ',') : String(valor));
   const [texto, setTexto] = useState(inicial);
   const entrada = useRef<HTMLInputElement | HTMLSelectElement | null>(null);
   useEffect(() => {
@@ -371,7 +478,8 @@ function EditorCelula({
     if (entrada.current instanceof HTMLInputElement) entrada.current.select();
   }, []);
 
-  const confirmar = (t = texto) => aoConfirmar(c.tipo === 'data' || c.tipo === 'mes' ? (t || null) : lerEntrada(c, t));
+  // "=…" é fórmula: vai como texto e quem grava calcula.
+  const confirmar = (t = texto) => aoConfirmar(ehFormula(t) ? t.trim() : c.tipo === 'data' || c.tipo === 'mes' ? (t || null) : lerEntrada(c, t));
   const teclas = (e: React.KeyboardEvent) => {
     if (e.key === 'Enter') {
       e.preventDefault();
@@ -380,7 +488,7 @@ function EditorCelula({
   };
   const classe = 'h-full w-full bg-white px-2 text-xs text-texto outline-none ring-2 ring-inset ring-marca-400';
 
-  if ((c.tipo === 'lista' || c.tipo === 'status') && c.opcoes.length) {
+  if ((c.tipo === 'lista' || c.tipo === 'status') && c.opcoes.length && !ehFormula(texto)) {
     const opcoes = inicial && !c.opcoes.includes(inicial) ? [inicial, ...c.opcoes] : c.opcoes;
     return (
       <>
@@ -410,8 +518,9 @@ function EditorCelula({
       ref={(el) => {
         entrada.current = el;
       }}
-      type={c.tipo === 'data' ? 'date' : c.tipo === 'mes' ? 'month' : 'text'}
-      inputMode={c.tipo === 'moeda' || c.tipo === 'numero' ? 'decimal' : undefined}
+      type={formula || ehFormula(texto) ? 'text' : c.tipo === 'data' ? 'date' : c.tipo === 'mes' ? 'month' : 'text'}
+      inputMode={(c.tipo === 'moeda' || c.tipo === 'numero') && !ehFormula(texto) ? 'decimal' : undefined}
+      placeholder={c.tipo === 'moeda' || c.tipo === 'numero' ? 'valor ou =fórmula' : undefined}
       value={texto}
       maxLength={c.tipo === 'longo' ? 5000 : 500}
       onChange={(e) => setTexto(e.target.value)}

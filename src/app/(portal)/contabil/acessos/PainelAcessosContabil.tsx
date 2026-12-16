@@ -3,7 +3,9 @@
 import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
-import { ChevronDown, ChevronRight, Lock, Search, ShieldCheck, UserCog, Users, X } from 'lucide-react';
+import { ChevronDown, ChevronRight, Lock, Repeat, Search, ShieldCheck, UserCog, Users, X } from 'lucide-react';
+
+import { SubstituirFuncoes } from '@/app/(portal)/contabil/acessos/SubstituirFuncoes';
 
 import { Botao, Campo, Carregando, EstadoErro, EstadoVazio, Selo, cn, useAvisos } from '@/components/ui';
 import type { AbaContabil, ColunaContabil } from '@/lib/contabil';
@@ -35,7 +37,7 @@ interface Membro {
   acesso: ConfigAcesso | null;
 }
 
-type EmpresaResumo = { id: string; codigo: string | null; razao_social: string; responsavel: string | null };
+type EmpresaResumo = { id: string; codigo: string | null; razao_social: string; responsavel: string | null; responsavel_id: string | null };
 
 const PADRAO: ConfigAcesso = {
   abas: null,
@@ -77,13 +79,14 @@ export function PainelAcessosContabil({ souAdminGeral }: { souAdminGeral: boolea
   const [busca, setBusca] = useState('');
   const [abertas, setAbertas] = useState<string[]>([]);
   const [buscaEmpresa, setBuscaEmpresa] = useState('');
+  const [substituir, setSubstituir] = useState<{ de: string | null } | null>(null);
 
   const carregar = useCallback(async () => {
     const [m, a, c, e, r] = await Promise.all([
       supabase.rpc('contabil_membros'),
       supabase.from('contabil_abas').select('id, nome, tipo, restrita, descricao, ordem, ativa').order('ordem'),
       supabase.from('contabil_colunas').select('id, aba_id, chave, rotulo, grupo, tipo, ordem, fixa, oculta, campo_empresa').order('ordem'),
-      supabase.from('contabil_empresas').select('id, codigo, razao_social, responsavel').order('razao_social'),
+      supabase.from('contabil_empresas').select('id, codigo, razao_social, responsavel, responsavel_id').order('razao_social'),
       supabase.rpc('contabil_responsaveis'),
     ]);
     const falha = [m, a, c, e, r].find((x) => x.error);
@@ -163,6 +166,8 @@ export function PainelAcessosContabil({ souAdminGeral }: { souAdminGeral: boolea
     return { texto: 'Personalizado', tom: 'info' as const };
   };
 
+  const carteira = (id: string) => empresas.filter((e) => e.responsavel_id === id).length;
+
   if (erro) return <div className="p-6"><EstadoErro mensagem={erro} aoTentarNovamente={() => void carregar()} /></div>;
   if (!membros) return <Carregando />;
 
@@ -175,8 +180,19 @@ export function PainelAcessosContabil({ souAdminGeral }: { souAdminGeral: boolea
 
   return (
     <div className="grid gap-5 p-5 sm:p-7 lg:grid-cols-[320px_1fr]">
+      <SubstituirFuncoes
+        aberto={!!substituir}
+        deInicial={substituir?.de ?? null}
+        aoFechar={() => {
+          setSubstituir(null);
+          void carregar();
+        }}
+      />
       {/* Pessoas */}
       <div className="space-y-3">
+        <Botao variante="secundario" className="w-full" onClick={() => setSubstituir({ de: null })} title="Passar a carteira de alguém que saiu (ou mudou de área) para outra pessoa, ou distribuir entre várias">
+          <Repeat className="h-4 w-4" /> Substituir funções
+        </Botao>
         <Campo value={busca} onChange={(e) => setBusca(e.target.value)} placeholder="Buscar pessoa" iconeInicial={<Search className="h-4 w-4" />} />
         {!lista.length ? (
           <EstadoVazio
@@ -199,7 +215,10 @@ export function PainelAcessosContabil({ souAdminGeral }: { souAdminGeral: boolea
                     </span>
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-sm font-medium text-texto">{m.nome}</span>
-                      <span className="block truncate text-xs text-texto-suave">{m.email}</span>
+                      <span className="block truncate text-xs text-texto-suave">
+                        {carteira(m.id) > 0 && <strong className="font-medium text-texto">{carteira(m.id)} empresa(s) · </strong>}
+                        {m.email}
+                      </span>
                     </span>
                     <Selo tom={r.tom}>{r.texto}</Selo>
                   </button>
@@ -239,7 +258,12 @@ export function PainelAcessosContabil({ souAdminGeral }: { souAdminGeral: boolea
                   {membro.acesso?.updated_at ? `Acesso alterado em ${new Date(membro.acesso.updated_at).toLocaleString('pt-BR')}` : 'Usando o acesso padrão: todas as abas não restritas, edita, não inclui nem exclui, não vê senhas.'}
                 </p>
               </div>
-              <div className="flex gap-2">
+              <div className="flex flex-wrap gap-2">
+                {carteira(membro.id) > 0 && (
+                  <Botao variante="secundario" onClick={() => setSubstituir({ de: membro.id })}>
+                    <Repeat className="h-4 w-4" /> Substituir funções
+                  </Botao>
+                )}
                 <Botao
                   variante="secundario"
                   onClick={() => {
