@@ -528,3 +528,30 @@ por `contabil_salvar`, com as mesmas regras de coluna só leitura.
   dados, nas colunas nem no histórico; ficha de empresa de outra carteira recusada; atalho da
   Legalização para empresa de outra carteira `null`; nenhum resultado da busca fora da LUZIA;
   resumo calculado só sobre a carteira dele (92 empresas).
+
+### 9.4 Contábil por mês, responsáveis e obrigações (migration 0037)
+
+| Tabela | Leitura direta | Escrita direta |
+| --- | --- | --- |
+| `contabil_valores` (valor de cada coluna por mês/trimestre/ano) | só administrador do Contábil | só administrador do Contábil |
+| `contabil_competencias` (meses travados) | quem tem `tela.contabil` | via `contabil_travar_mes` (administrador) |
+| `contabil_obrigacoes` | `tela.contabil` + empresa visível no acesso da pessoa | administrador; demais via `contabil_salvar_obrigacao` / `contabil_concluir_obrigacao` (responsável, quem criou ou quem edita a planilha) |
+
+- Todos os valores por período passam por `contabil_planilha(aba, competencia)`,
+  `contabil_salvar` / `contabil_salvar_lote` (até 5000 itens) e `contabil_serie`, com as mesmas
+  regras de abas, colunas e empresas do acesso de cada pessoa. Mês travado recusa gravação nas
+  colunas por período.
+- Só o administrador do Contábil muda escopo de coluna, trava meses, altera os prazos da Reinf
+  (`contabil_salvar_config`) e substitui funções (`contabil_transferir_carteira`). O destino da
+  carteira precisa ser usuário ativo com o time ou a tela do Contábil.
+- Funções internas (carimbo, resolvedor de responsável, propagação de nome, gravação na célula de
+  origem) não têm `EXECUTE` para `authenticated`; as RPCs não têm para `anon`.
+- Backup das colunas antes da conversão: `contabil_backup_0037` (RLS ligado, sem política: só o
+  banco lê).
+
+Teste `supabase/testes/contabil_periodos.sql` (16/12/2026, transação desfeita), com uma
+colaboradora e o administrador reais: a colaboradora lê 0 linhas de `contabil_valores` direto, não
+trava mês nem substitui funções; o valor gravado em 2030-01 não aparece em 2030-02 (mês novo
+começa zerado); fórmula gravada volta com valor e fórmula; mês travado recusa gravação; a
+substituição total moveu as 97 empresas da colaboradora para a outra pessoa. Conferido depois que
+nada ficou no banco.

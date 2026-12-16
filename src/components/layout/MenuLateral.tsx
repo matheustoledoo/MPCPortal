@@ -7,7 +7,6 @@ import { usePathname } from 'next/navigation';
 import {
   Bell,
   BookOpen,
-  Building2,
   Calculator,
   CalendarCheck,
   CalendarClock,
@@ -76,7 +75,6 @@ const ITENS: ItemMenu[] = [
   { rotulo: 'Planilha Contábil', href: '/contabil', icone: Sheet, grupo: 'contabil', permissao: PERMISSOES.telaContabil, exato: true },
   { rotulo: 'Fechamento mensal', href: '/contabil/fechamento', icone: ListChecks, grupo: 'contabil', permissao: PERMISSOES.telaContabil },
   { rotulo: 'Obrigações e prazos', href: '/contabil/obrigacoes', icone: CalendarClock, grupo: 'contabil', permissao: PERMISSOES.telaContabil },
-  { rotulo: 'Empresas do Contábil', href: '/contabil/empresas', icone: Building2, grupo: 'contabil', permissao: PERMISSOES.telaContabil },
   { rotulo: 'Ganho de capital', href: '/contabil/ganho-de-capital', icone: Calculator, grupo: 'contabil', permissao: PERMISSOES.telaContabil },
   { rotulo: 'Acessos do Contábil', href: '/contabil/acessos', icone: ShieldCheck, grupo: 'contabil', permissao: PERMISSOES.adminContabil, selo: 'Admin' },
 

@@ -42,6 +42,7 @@ import {
   type ClasseConciliacao,
   type ClasseFechamento,
 } from '@/lib/contabil-painel';
+import { MOLDES, periodosDoAno, rotuloMes } from '@/lib/contabil-mes';
 import { abrirParaImprimir, agoraBr, esc } from '@/lib/impressao';
 
 export interface DadosFicha {
@@ -88,6 +89,39 @@ export interface DadosFicha {
     seguimento: string | null;
   } | null;
   acesso: AcessoContabil;
+  /** Mês da ficha (AAAA-MM) e valores do ano por período. */
+  competencia?: string;
+  serie?: { aba: string; periodo: string; dados: Record<string, ValorCelula> }[];
+  obrigacoes?: { id: string; titulo: string; vencimento: string; status: string; responsavel: string | null }[];
+}
+
+/**
+ * A ficha mostra o ano do mês escolhido. Os blocos "mês a mês" foram escritos
+ * sobre as colunas fech_AAAA_MM / fat_AAAA_MM: aqui elas são remontadas a
+ * partir da série do ano (os mesmos valores da planilha de cada mês).
+ */
+function comSerie(f: DadosFicha): DadosFicha {
+  if (!f.competencia || !f.serie) return f;
+  const ano = Number(f.competencia.slice(0, 4));
+  const copia: DadosFicha = { ...f, abas: f.abas.map((a) => ({ ...a, colunas: [...a.colunas], linhas: [...a.linhas] })) };
+  const montar = (abaId: string, molde: (typeof MOLDES)['fechamento']) => {
+    const a = copia.abas.find((x) => x.aba.id === abaId || (abaId === 'matriz' && x.aba.tipo === 'matriz'));
+    if (!a || !a.colunas.some((c) => c.chave === molde.coluna)) return;
+    const extra: Record<string, ValorCelula> = {};
+    for (const p of f.serie!) {
+      if (p.aba !== a.aba.id || !/^\d{4}-\d{2}$/.test(p.periodo)) continue;
+      const v = p.dados[molde.coluna];
+      if (v !== undefined && v !== null && v !== '') extra[molde.chave(p.periodo)] = v;
+    }
+    a.colunas = [
+      ...a.colunas,
+      ...periodosDoAno('mensal', ano).map((p) => ({ chave: molde.chave(p), rotulo: molde.rotulo(p), tipo: molde.tipo, grupo: molde.grupo(p), campo_empresa: null, referencia: null, formula: null })),
+    ];
+    if (a.linhas[0]) a.linhas[0] = { ...a.linhas[0], dados: { ...a.linhas[0].dados, ...extra } };
+  };
+  montar('matriz', MOLDES.fechamento);
+  montar('faturamento', MOLDES.faturamento);
+  return copia;
 }
 
 export interface ProcessoFicha {
@@ -132,7 +166,7 @@ function comoLinha(dados: Record<string, ValorCelula>, e: DadosFicha['empresa'])
 }
 
 export function FichaEmpresa({
-  ficha,
+  ficha: fichaBanco,
   processos,
   tarefas,
   podeLegalizacao,
@@ -143,6 +177,8 @@ export function FichaEmpresa({
   podeLegalizacao: boolean;
 }) {
   const { avisar } = useAvisos();
+  const ficha = useMemo(() => comSerie(fichaBanco), [fichaBanco]);
+  const mesFicha = ficha.competencia ?? null;
   const e = ficha.empresa;
   const cat = categoriaDe(e.categoria);
   const matriz = ficha.abas.find((a) => a.aba.tipo === 'matriz');
@@ -198,8 +234,8 @@ export function FichaEmpresa({
     <>
       {/* Cabeçalho da empresa */}
       <div className="border-b border-borda bg-white px-5 py-5 sm:px-7">
-        <Link href="/contabil/empresas" className="sem-impressao mb-3 inline-flex items-center gap-1 text-xs font-medium text-texto-suave hover:text-marca-700">
-          <ArrowLeft className="h-3.5 w-3.5" /> Empresas do Contábil
+        <Link href={mesFicha ? `/contabil?mes=${mesFicha}` : '/contabil'} className="sem-impressao mb-3 inline-flex items-center gap-1 text-xs font-medium text-texto-suave hover:text-marca-700">
+          <ArrowLeft className="h-3.5 w-3.5" /> Planilha do Contábil{mesFicha ? ` · ${rotuloMes(mesFicha)}` : ''}
         </Link>
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="flex min-w-0 items-start gap-4">
@@ -231,7 +267,7 @@ export function FichaEmpresa({
             </div>
           </div>
           <div className="sem-impressao flex flex-wrap gap-2">
-            <Link href={`/contabil?empresa=${e.id}`} className="inline-flex items-center gap-1.5 rounded-lg bg-marca-700 px-3 py-2 text-sm font-medium text-white hover:bg-marca-800">
+            <Link href={`/contabil?empresa=${e.id}${mesFicha ? `&mes=${mesFicha}` : ''}`} className="inline-flex items-center gap-1.5 rounded-lg bg-marca-700 px-3 py-2 text-sm font-medium text-white hover:bg-marca-800">
               <FileSpreadsheet className="h-4 w-4" /> Abrir na planilha
             </Link>
             <Link href="/contabil/ganho-de-capital" className="inline-flex items-center gap-1.5 rounded-lg border border-borda bg-white px-3 py-2 text-sm font-medium text-texto hover:bg-slate-50">
@@ -301,7 +337,7 @@ export function FichaEmpresa({
           <div className="space-y-5 xl:col-span-2">
             {conciliacoes.length > 0 && (
               <Cartao>
-                <CabecalhoCartao titulo="Conciliações mensais" descricao="OK · NA/SM (não se aplica / sem movimento) · pendente ou anotação que pede atenção." />
+                <CabecalhoCartao titulo={mesFicha ? `Conciliações de ${rotuloMes(mesFicha)}` : 'Conciliações mensais'} descricao="OK · NA/SM (não se aplica / sem movimento) · pendente ou anotação que pede atenção." />
                 <div className="grid gap-2 p-5 sm:grid-cols-2 lg:grid-cols-3">
                   {conciliacoes.map((c) => {
                     const v = String(dadosMatriz[c.chave] ?? '');

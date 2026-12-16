@@ -9,7 +9,10 @@
 import { criarCalendarioFeriados } from '@/lib/calendario';
 
 export type TipoColunaContabil =
-  | 'texto' | 'longo' | 'numero' | 'moeda' | 'data' | 'mes' | 'lista' | 'status' | 'segredo' | 'soma' | 'prazo' | 'referencia';
+  | 'texto' | 'longo' | 'numero' | 'moeda' | 'data' | 'mes' | 'lista' | 'status' | 'segredo' | 'soma' | 'prazo' | 'referencia' | 'acumulado';
+
+/** Onde a coluna guarda o valor: fixo (cadastro) ou um por mês, trimestre ou ano. 'legado' = coluna antiga mantida só para consulta. */
+export type EscopoColuna = 'cadastro' | 'mensal' | 'trimestral' | 'anual' | 'legado';
 
 export type TipoAba = 'matriz' | 'empresas' | 'lista' | 'referencia';
 
@@ -24,6 +27,9 @@ export interface AbaContabil {
   conteudo?: unknown[];
   ordem?: number;
   ativa?: boolean;
+  /** Abas de lista: 'mes' = cada mês tem as próprias linhas; 'acumulado' = mostra as linhas até o mês escolhido. */
+  lista_modo?: 'mes' | 'acumulado';
+  config?: { prazos_trimestre?: Record<string, string> } & Record<string, unknown>;
 }
 
 export interface ColunaContabil {
@@ -40,10 +46,13 @@ export interface ColunaContabil {
   fixa: boolean;
   campo_empresa: 'codigo' | 'razao_social' | 'cnpj' | 'responsavel' | 'categoria' | null;
   referencia: string | null;
-  formula: { colunas?: string[]; regra?: string; data?: string; tributacao?: string } | null;
+  formula: { colunas?: string[]; regra?: string; data?: string; tributacao?: string; coluna?: string } | null;
   visivel_padrao: boolean;
   oculta: boolean;
   somente_leitura?: boolean;
+  escopo?: EscopoColuna;
+  /** Período do valor no mês escolhido (AAAA-MM, AAAA-TN ou AAAA); null nas colunas de cadastro. */
+  periodo?: string | null;
 }
 
 export type ValorCelula = string | number | null;
@@ -58,10 +67,15 @@ export interface LinhaContabil {
   razao_social?: string | null;
   cnpj?: string | null;
   responsavel?: string | null;
+  responsavel_id?: string | null;
   categoria: CategoriaContabil | null;
   cor: string | null;
   dados: Record<string, ValorCelula>;
+  /** Células com fórmula: chave → "=…" (o valor calculado fica em `dados`). */
+  formulas?: Record<string, string>;
   notas: Record<string, string>;
+  /** Abas de lista: mês (AAAA-MM) a que a linha pertence. */
+  competencia?: string | null;
   updated_at: string;
   legalizacao?: { situacao: string | null; razao_social: string; tributacao: string | null; status: string | null } | null;
 }
@@ -87,6 +101,28 @@ export interface PlanilhaContabil {
   colunas: ColunaContabil[];
   linhas: LinhaContabil[];
   acesso: AcessoContabil;
+  /** Mês da planilha (AAAA-MM). Ausente no formato antigo, sem mês. */
+  competencia?: string;
+  /** Mês travado pelo administrador: só leitura nas colunas por período. */
+  travada?: boolean;
+}
+
+/** Valor gravado numa célula com fórmula. */
+export interface CelulaFormula {
+  f: string;
+  v: ValorCelula;
+}
+
+export interface PessoaContabil {
+  id: string;
+  nome: string;
+  area: string | null;
+  ativo: boolean;
+  admin_contabil: boolean;
+  /** Empresas na matriz com esta pessoa como responsável. */
+  empresas: number;
+  /** Dessas, as que estão em andamento (ativa, demandas mensais, MEI). */
+  carteira: number;
 }
 
 export interface PendenciaContabil {
@@ -156,6 +192,7 @@ export function textoDoValor(c: Pick<ColunaContabil, 'tipo' | 'campo_empresa'>, 
   switch (c.tipo) {
     case 'moeda':
     case 'soma':
+    case 'acumulado':
       return typeof v === 'number' ? brl(v) : String(v);
     case 'numero':
       return typeof v === 'number' ? v.toLocaleString('pt-BR') : String(v);
@@ -268,6 +305,7 @@ export function valorDaCelula(linha: LinhaContabil, c: ColunaContabil): ValorCel
     return v === undefined ? (linha.dados[c.chave] ?? null) : (v ?? null);
   }
   if (c.tipo === 'soma') return somar(linha.dados, c.formula?.colunas ?? []);
+  if (c.tipo === 'acumulado') return linha.dados[c.chave] ?? null;
   if (c.tipo === 'prazo') {
     const p = calcularPrazo(c.formula?.regra, linha.dados[c.formula?.data ?? 'data_baixa'], linha.dados[c.formula?.tributacao ?? 'tributacao']);
     return p?.texto ?? null;

@@ -1,12 +1,16 @@
-import { CarteiraContabil } from '@/app/(portal)/contabil/empresas/CarteiraContabil';
-import type { CategoriaContabil } from '@/lib/contabil';
-import { obterPerfilAtual } from '@/lib/supabase/server';
+import { redirect } from 'next/navigation';
 
-export const metadata = { title: 'Empresas do Contábil' };
-
-/** Carteira do Contábil em cartões, com o ano de fechamento de cada empresa à vista. `?situacao=` filtra. */
-export default async function PaginaEmpresasContabil({ searchParams }: { searchParams: Promise<{ situacao?: string; q?: string }> }) {
-  const perfil = await obterPerfilAtual();
-  const { situacao, q } = await searchParams;
-  return <CarteiraContabil nome={perfil?.nome ?? ''} situacaoInicial={(situacao as CategoriaContabil) ?? null} buscaInicial={q ?? ''} />;
+/**
+ * A antiga tela "Empresas do Contábil" saiu do módulo: a carteira fica na
+ * Planilha. Links antigos (?situacao=, ?q=) continuam funcionando.
+ * A Ficha 360 (/contabil/empresas/[id]) segue no mesmo lugar.
+ */
+export default async function PaginaEmpresasContabil({ searchParams }: { searchParams: Promise<{ situacao?: string; q?: string; mes?: string }> }) {
+  const { situacao, q, mes } = await searchParams;
+  const params = new URLSearchParams();
+  if (situacao) params.set('situacao', situacao);
+  if (q) params.set('busca', q);
+  if (mes) params.set('mes', mes);
+  const qs = params.toString();
+  redirect(qs ? `/contabil?${qs}` : '/contabil');
 }

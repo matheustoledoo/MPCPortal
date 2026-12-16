@@ -90,6 +90,23 @@ body {
 
 /* Utilitários da planilha ------------------------------------------------- */
 
+/* Barra de rolagem horizontal em cima da grade do Contábil: sempre visível e fácil de pegar. */
+.barra-rolagem-topo {
+  scrollbar-width: auto;
+  scrollbar-color: var(--color-texto-fraco) var(--color-superficie);
+}
+.barra-rolagem-topo::-webkit-scrollbar {
+  height: 12px;
+}
+.barra-rolagem-topo::-webkit-scrollbar-track {
+  background: var(--color-superficie);
+  border-radius: 6px;
+}
+.barra-rolagem-topo::-webkit-scrollbar-thumb {
+  background: var(--color-texto-fraco);
+  border: 2px solid var(--color-superficie);
+}
+
 .planilha-scroll {
   scrollbar-gutter: stable;
 }

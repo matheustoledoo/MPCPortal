@@ -33,13 +33,16 @@ import {
   Settings2,
   ShieldCheck,
   Trash2,
+  Upload,
   X,
 } from 'lucide-react';
 
 import { DialogoIncluirContabil, type EmpresaParaIncluir } from '@/components/contabil/DialogoIncluirContabil';
+import { EditorConteudoAba } from '@/components/contabil/EditorConteudoAba';
 import { EditorEstrutura } from '@/components/contabil/EditorEstrutura';
 import { GradeContabil, type FiltrosColuna } from '@/components/contabil/GradeContabil';
-import { BlocosConteudo } from '@/components/conhecimento/Blocos';
+import { ImportarContabil } from '@/components/contabil/ImportarContabil';
+import { useContabil } from '@/components/contabil/MesContabil';
 import {
   AreaTexto,
   Botao,
@@ -76,6 +79,8 @@ import {
   type PlanilhaContabil,
   type ValorCelula,
 } from '@/lib/contabil';
+import { calcularFormula, ehFormula, recalcularDependentes } from '@/lib/contabil-formulas';
+import { rotuloMes, rotuloPeriodo } from '@/lib/contabil-mes';
 import { criarClienteNavegador } from '@/lib/supabase/client';
 import type { BlocoConteudo } from '@/types/banco';
 
@@ -124,6 +129,9 @@ export function ContabilApp({
   abrirPendencias,
   empresaInicial,
   podeLegalizacao,
+  situacaoInicial = null,
+  buscaInicial = '',
+  responsavelInicial = null,
 }: {
   abas: AbaContabil[];
   acesso: AcessoContabil;
@@ -132,20 +140,29 @@ export function ContabilApp({
   abrirPendencias: boolean;
   empresaInicial: string | null;
   podeLegalizacao: boolean;
+  situacaoInicial?: CategoriaContabil | null;
+  buscaInicial?: string;
+  responsavelInicial?: string | null;
 }) {
   const router = useRouter();
   const { avisar } = useAvisos();
+  const { mes, confirmar } = useContabil();
   const supabase = useMemo(() => criarClienteNavegador(), []);
 
   const [abas, setAbas] = useState(abasIniciais);
   const [abaId, setAbaId] = useState<string | null>(abaInicial);
+  // Uma planilha por aba e por mês ("aba|AAAA-MM"): cada mês tem os próprios valores.
   const [planilhas, setPlanilhas] = useState<Record<string, PlanilhaContabil>>({});
   const [carregando, setCarregando] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
 
-  const [busca, setBusca] = useState('');
-  const [categorias, setCategorias] = useState<CategoriaContabil[]>([]);
+  const [busca, setBusca] = useState(buscaInicial);
+  const [categorias, setCategorias] = useState<CategoriaContabil[]>(situacaoInicial ? [situacaoInicial] : []);
   const [responsavel, setResponsavel] = useState<string | null>(null);
+  const [respPedido] = useState(responsavelInicial);
+  const [confirmarEdicoes, setConfirmarEdicoes] = useState(true);
+  const [importar, setImportar] = useState(false);
+  useEffect(() => setConfirmarEdicoes(lerLocal('contabil:confirmar-edicoes', true)), []);
   const [filtros, setFiltros] = useState<Record<string, FiltrosColuna>>({});
   const [ordenacao, setOrdenacao] = useState<{ chave: string; asc: boolean } | null>(null);
   const [ocultas, setOcultas] = useState<Record<string, string[]>>({});
@@ -164,7 +181,8 @@ export function ContabilApp({
   const [excluindo, setExcluindo] = useState(false);
 
   const aba = abas.find((a) => a.id === abaId) ?? null;
-  const planilha = abaId ? planilhas[abaId] : undefined;
+  const chaveMes = (id: string) => `${id}|${mes}`;
+  const planilha = abaId ? planilhas[chaveMes(abaId)] : undefined;
   const podeCriar = acesso.admin || acesso.pode_criar;
 
   /* ------------------------------------------------------------ carga */
@@ -172,16 +190,16 @@ export function ContabilApp({
   const carregar = useCallback(
     async (id: string, silencioso = false) => {
       if (!silencioso) setCarregando(true);
-      const { data, error } = await supabase.rpc('contabil_planilha', { p_aba: id });
+      const { data, error } = await supabase.rpc('contabil_planilha', { p_aba: id, p_competencia: mes });
       if (!silencioso) setCarregando(false);
       if (error) {
         if (!silencioso) setErro(error.message);
         return;
       }
       setErro(null);
-      setPlanilhas((p) => ({ ...p, [id]: data as PlanilhaContabil }));
+      setPlanilhas((p) => ({ ...p, [`${id}|${mes}`]: data as PlanilhaContabil }));
     },
-    [supabase],
+    [supabase, mes],
   );
 
   const contarPendencias = useCallback(async () => {
@@ -190,8 +208,27 @@ export function ContabilApp({
   }, [supabase]);
 
   useEffect(() => {
-    if (abaId && !planilhas[abaId]) void carregar(abaId);
-  }, [abaId, planilhas, carregar]);
+    if (abaId && !planilhas[`${abaId}|${mes}`]) void carregar(abaId);
+  }, [abaId, planilhas, carregar, mes]);
+
+  // Trava/destrava do mês (seletor do topo) e importações recarregam a aba aberta.
+  useEffect(() => {
+    const aoPedir = () => setPlanilhas({});
+    window.addEventListener('contabil:recarregar', aoPedir);
+    return () => window.removeEventListener('contabil:recarregar', aoPedir);
+  }, []);
+
+  // ?resp=NOME (link da Conferência do Painel): filtra pelo responsável.
+  useEffect(() => {
+    if (!respPedido || !planilha) return;
+    const alvo = respPedido.trim().toUpperCase();
+    const nomes = [...new Set(planilha.linhas.map((l) => String(l.responsavel ?? '').trim()).filter(Boolean))];
+    const nome = nomes.find((n) => n.toUpperCase() === alvo) ?? nomes.find((n) => alvo.startsWith(n.toUpperCase()) || n.toUpperCase().startsWith(alvo));
+    const achou = nome ? { responsavel: nome } : undefined;
+    setResponsavel(achou?.responsavel ?? null);
+    // só na primeira carga
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [planilha?.aba.id]);
 
   // Mantém a planilha atualizada com o trabalho dos colegas.
   useEffect(() => {
@@ -305,38 +342,102 @@ export function ContabilApp({
 
   function atualizarLinha(id: string, mudar: (l: LinhaContabil) => LinhaContabil) {
     if (!abaId) return;
+    const k = `${abaId}|${mes}`;
     setPlanilhas((p) => {
-      const pl = p[abaId];
+      const pl = p[k];
       if (!pl) return p;
-      return { ...p, [abaId]: { ...pl, linhas: pl.linhas.map((l) => (l.id === id ? mudar(l) : l)) } };
+      return { ...p, [k]: { ...pl, linhas: pl.linhas.map((l) => (l.id === id ? mudar(l) : l)) } };
     });
   }
 
+  /**
+   * Grava uma célula no mês escolhido. "=…" é fórmula: calcula com os valores
+   * da linha e grava {f, v}. Depois recalcula as fórmulas da linha que
+   * dependem da célula. Com "Confirmar cada edição" ligado, pergunta antes.
+   * Devolve false se a pessoa desistiu ou o banco recusou.
+   */
   const salvar = useCallback(
-    async (linha: LinhaContabil, coluna: ColunaContabil, valor: ValorCelula) => {
-      if (!aba) return;
+    async (linha: LinhaContabil, coluna: ColunaContabil, entrada: ValorCelula): Promise<boolean> => {
+      if (!aba || !planilha) return false;
+      const formula = ehFormula(entrada) ? String(entrada).trim() : null;
+      let valor: ValorCelula = entrada;
+      if (formula) {
+        if (coluna.campo_empresa) {
+          avisar('alerta', `A coluna “${coluna.rotulo}” não aceita fórmula.`);
+          return false;
+        }
+        const r = calcularFormula(formula, linha, planilha.colunas, coluna.chave);
+        if (r.erro) {
+          avisar('erro', `Fórmula com erro: ${r.erro}`);
+          return false;
+        }
+        valor = r.valor;
+      }
+      const nome = String(linha.razao_social ?? linha.dados.razao_social ?? linha.dados.empresa ?? 'esta linha');
+      const periodo = coluna.escopo && coluna.escopo !== 'cadastro' && coluna.escopo !== 'legado' ? ` (${rotuloPeriodo(coluna.escopo, mes)})` : '';
+      if (confirmarEdicoes) {
+        const antes = textoDoValor(coluna, valorDaCelula(linha, coluna)) || 'vazio';
+        const depois = formula ? `${formula} → ${textoDoValor(coluna, valor) || 'vazio'}` : textoDoValor(coluna, valor) || 'vazio';
+        const ok = await confirmar({
+          titulo: 'Confirmar alteração?',
+          mensagem: (
+            <>
+              <span className="block"><strong>{coluna.rotulo}</strong>{periodo} de <strong>{nome}</strong></span>
+              <span className="mt-1 block">De “{antes}” para “{depois}”.</span>
+              <span className="mt-2 block text-xs text-texto-fraco">Para não perguntar a cada célula, desligue “Confirmar cada edição” na barra da planilha.</span>
+            </>
+          ),
+          rotuloConfirmar: 'Gravar',
+        });
+        if (!ok) return false;
+      }
       const anterior = linha;
       const campo = coluna.campo_empresa as 'codigo' | 'razao_social' | 'cnpj' | 'responsavel' | null;
-      atualizarLinha(linha.id, (l) => {
+      const nova = (l: LinhaContabil): LinhaContabil => {
         if (campo) return { ...l, [campo]: valor === null ? null : String(valor) };
         const dados = { ...l.dados };
+        const formulas = { ...(l.formulas ?? {}) };
         if (valor === null) delete dados[coluna.chave];
         else dados[coluna.chave] = valor;
-        return { ...l, dados };
-      });
+        if (formula) formulas[coluna.chave] = formula;
+        else delete formulas[coluna.chave];
+        return { ...l, dados, formulas };
+      };
+      atualizarLinha(linha.id, nova);
       const { alvo, id } = alvoDe(aba, linha);
-      const { data, error } = await supabase.rpc('contabil_salvar', { p_aba: aba.id, p_alvo: alvo, p_id: id, p_coluna: coluna.chave, p_valor: valor });
+      const { data, error } = await supabase.rpc('contabil_salvar', {
+        p_aba: aba.id,
+        p_alvo: alvo,
+        p_id: id,
+        p_coluna: coluna.chave,
+        p_valor: formula ? { f: formula, v: valor } : valor,
+        p_competencia: mes,
+      });
       if (error) {
         atualizarLinha(linha.id, () => anterior);
         avisar('erro', error.message);
-        throw error;
+        return false;
       }
       const novoId = (data as { id?: string } | null)?.id;
       if (alvo === 'linha' && novoId && !linha.linha_id) atualizarLinha(linha.id, (l) => ({ ...l, linha_id: novoId }));
       if (campo === 'cnpj' || campo === 'razao_social') void contarPendencias();
+
+      // Fórmulas da linha que usam esta célula.
+      const dependentes = recalcularDependentes(nova(linha), planilha.colunas, coluna.chave);
+      if (dependentes.length) {
+        atualizarLinha(linha.id, (l) => ({ ...l, dados: { ...l.dados, ...Object.fromEntries(dependentes.map((d) => [d.chave, d.v])) } }));
+        const alvoLote = alvoDe(aba, { ...linha, linha_id: linha.linha_id ?? novoId ?? null });
+        const r = await supabase.rpc('contabil_salvar_lote', {
+          p_aba: aba.id,
+          p_competencia: mes,
+          p_itens: [{ alvo: alvoLote.alvo, id: alvoLote.id, dados: Object.fromEntries(dependentes.map((d) => [d.chave, { f: d.f, v: d.v }])) }],
+        });
+        if (r.error) avisar('alerta', `A célula foi gravada, mas as fórmulas que dependem dela não: ${r.error.message}`);
+      }
+      return true;
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [aba, supabase, avisar, contarPendencias],
+    [aba, planilha, supabase, avisar, contarPendencias, mes, confirmarEdicoes, confirmar],
   );
 
   const revelar = useCallback(
@@ -359,7 +460,9 @@ export function ContabilApp({
       avisar('alerta', 'Preencha algum campo desta empresa nesta aba antes de anotar.');
       return;
     }
-    const { error } = await supabase.rpc('contabil_anotar', { p_aba: aba.id, p_alvo: alvo, p_id: id, p_coluna: coluna, p_nota: nota ?? '', p_cor: cor });
+    if (coluna === null && cor !== null && !(await confirmar({ titulo: cor ? 'Destacar a linha?' : 'Tirar o destaque?', mensagem: cor ? 'A linha fica marcada com a cor escolhida para todos.' : 'A marca de cor sai da linha.', rotuloConfirmar: cor ? 'Destacar' : 'Tirar' }))) return;
+    if (coluna !== null && !(await confirmar({ titulo: nota ? 'Salvar anotação?' : 'Apagar anotação?', mensagem: nota ? `A anotação fica na célula para todos${planilha?.colunas.find((c) => c.chave === coluna)?.escopo === 'mensal' ? ` (em ${rotuloMes(mes)})` : ''}.` : 'A anotação desta célula será apagada.', rotuloConfirmar: nota ? 'Salvar' : 'Apagar' }))) return;
+    const { error } = await supabase.rpc('contabil_anotar', { p_aba: aba.id, p_alvo: alvo, p_id: id, p_coluna: coluna, p_nota: nota ?? '', p_cor: cor, p_competencia: mes });
     if (error) return avisar('erro', error.message);
     atualizarLinha(linha.id, (l) => {
       const notas = { ...l.notas };
@@ -372,6 +475,7 @@ export function ContabilApp({
   }
 
   async function mudarCategoria(linha: LinhaContabil, categoria: CategoriaContabil) {
+    if (!(await confirmar({ titulo: 'Mudar a situação da empresa?', mensagem: `${linha.razao_social ?? 'A empresa'} passa de “${categoriaDe(linha.categoria).rotulo}” para “${categoriaDe(categoria).rotulo}” em todas as abas.`, rotuloConfirmar: 'Mudar' }))) return;
     const anterior = linha.categoria;
     atualizarLinha(linha.id, (l) => ({ ...l, categoria }));
     const { error } = await supabase.rpc('contabil_definir_categoria', { p_id: linha.empresa_id ?? linha.id, p_categoria: categoria });
@@ -380,7 +484,7 @@ export function ContabilApp({
       return avisar('erro', error.message);
     }
     // A situação aparece nas outras abas também.
-    setPlanilhas((p) => (abaId && p[abaId] ? { [abaId]: p[abaId] } : {}));
+    setPlanilhas((p) => (abaId && p[`${abaId}|${mes}`] ? { [`${abaId}|${mes}`]: p[`${abaId}|${mes}`] } : {}));
   }
 
   async function confirmarExclusao() {
@@ -418,7 +522,7 @@ export function ContabilApp({
     ws['!autofilter'] = { ref: XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: dados.length, c: cab.length - 1 } }) };
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, aba.nome.slice(0, 31));
-    XLSX.writeFile(wb, `Contabil_${aba.nome.replace(/[^\w]+/g, '_')}_${new Date().toISOString().slice(0, 10)}.xlsx`);
+    XLSX.writeFile(wb, `Contabil_${aba.nome.replace(/[^\w]+/g, '_')}_${mes}.xlsx`);
   }
 
   function limparFiltros() {
@@ -499,7 +603,24 @@ export function ContabilApp({
       {aba?.tipo === 'referencia' ? (
         <div className="mx-auto w-full max-w-3xl px-5 py-6 sm:px-7">
           {aba.descricao && <p className="mb-5 text-sm text-texto-suave">{aba.descricao}</p>}
-          {carregando && !planilha ? <Carregando /> : <BlocosConteudo blocos={((planilha?.aba.conteudo ?? aba.conteudo ?? []) as BlocoConteudo[])} />}
+          {carregando && !planilha ? (
+            <Carregando />
+          ) : (
+            <EditorConteudoAba
+              key={`${aba.id}-${planilha ? 'p' : 'a'}`}
+              abaId={aba.id}
+              nomeAba={aba.nome}
+              blocos={(planilha?.aba.conteudo ?? aba.conteudo ?? []) as BlocoConteudo[]}
+              podeEditar={acesso.admin || acesso.pode_editar}
+              aoSalvar={(b) => {
+                setAbas((as) => as.map((a) => (a.id === aba.id ? { ...a, conteudo: b } : a)));
+                setPlanilhas((p) => {
+                  const k = `${aba.id}|${mes}`;
+                  return p[k] ? { ...p, [k]: { ...p[k], aba: { ...p[k].aba, conteudo: b } } } : p;
+                });
+              }}
+            />
+          )}
         </div>
       ) : (
         <>
@@ -539,9 +660,25 @@ export function ContabilApp({
               <Botao variante="fantasma" tamanho="icone" onClick={() => abaId && void carregar(abaId)} aria-label="Atualizar" title="Atualizar">
                 <RefreshCw className={cn('h-4 w-4', carregando && 'animate-spin')} />
               </Botao>
+              <label className="hidden items-center gap-1.5 text-xs text-texto-suave lg:flex" title="Pergunta antes de gravar cada célula alterada">
+                <input
+                  type="checkbox"
+                  checked={confirmarEdicoes}
+                  onChange={(e) => {
+                    setConfirmarEdicoes(e.target.checked);
+                    gravarLocal('contabil:confirmar-edicoes', e.target.checked);
+                  }}
+                />
+                Confirmar cada edição
+              </label>
               {(acesso.admin || acesso.pode_exportar) && (
-                <Botao variante="secundario" tamanho="sm" onClick={() => void exportar()} disabled={!linhas.length}>
-                  <Download className="h-4 w-4" /> Excel
+                <Botao variante="secundario" tamanho="sm" onClick={() => void exportar()} disabled={!linhas.length} title={`Exporta a aba de ${rotuloMes(mes)} (o que está filtrado na tela)`}>
+                  <Download className="h-4 w-4" /> Exportar
+                </Botao>
+              )}
+              {(acesso.admin || acesso.pode_editar) && planilha && !planilha.travada && (
+                <Botao variante="secundario" tamanho="sm" onClick={() => setImportar(true)} title="Preencher a aba a partir de um arquivo Excel/CSV">
+                  <Upload className="h-4 w-4" /> Importar
                 </Botao>
               )}
               {podeCriar && aba?.tipo === 'matriz' && (
@@ -586,6 +723,15 @@ export function ContabilApp({
               >
                 Só carteira em andamento
               </button>
+            </div>
+          )}
+
+          {planilha?.travada && (
+            <div className="sem-impressao flex items-center gap-2 border-b border-amber-200 bg-alerta-suave px-5 py-2 text-xs text-texto">
+              <Lock className="h-3.5 w-3.5 text-alerta" />
+              <span>
+                <strong>{rotuloMes(mes, true)} está travado.</strong> As colunas por período deste mês ficam só para leitura; o cadastro das empresas continua editável.
+              </span>
             </div>
           )}
 
@@ -683,6 +829,18 @@ export function ContabilApp({
           aoCriar={() => {
             setNovaLinha(false);
             void carregar(aba.id, true);
+          }}
+        />
+      )}
+
+      {importar && planilha && aba && (
+        <ImportarContabil
+          aba={aba}
+          planilha={planilha}
+          aoFechar={() => setImportar(false)}
+          aoImportar={() => {
+            setImportar(false);
+            void carregar(aba.id);
           }}
         />
       )}
@@ -798,7 +956,7 @@ function PainelLinha({
   linha: LinhaContabil;
   podeLegalizacao: boolean;
   aoFechar: () => void;
-  aoSalvar: (l: LinhaContabil, c: ColunaContabil, v: ValorCelula) => Promise<void>;
+  aoSalvar: (l: LinhaContabil, c: ColunaContabil, v: ValorCelula) => Promise<boolean>;
   aoRevelar: (l: LinhaContabil, c: ColunaContabil) => Promise<string | null>;
   aoAnotar: (l: LinhaContabil, coluna: string | null, nota: string | null, cor: string | null) => Promise<void>;
   aoMudarCategoria: (l: LinhaContabil, c: CategoriaContabil) => Promise<void>;
@@ -955,7 +1113,7 @@ function CampoPainel({
   coluna: ColunaContabil;
   podeEditar: boolean;
   verSegredos: boolean;
-  aoSalvar: (l: LinhaContabil, c: ColunaContabil, v: ValorCelula) => Promise<void>;
+  aoSalvar: (l: LinhaContabil, c: ColunaContabil, v: ValorCelula) => Promise<boolean>;
   aoRevelar: (l: LinhaContabil, c: ColunaContabil) => Promise<string | null>;
   aoAnotar: (l: LinhaContabil, coluna: string | null, nota: string | null, cor: string | null) => Promise<void>;
 }) {
@@ -979,12 +1137,8 @@ function CampoPainel({
 
   async function confirmar(novo: string) {
     if (novo === valorInput) return;
-    const v = c.tipo === 'data' || c.tipo === 'mes' ? novo || null : lerEntrada(c, novo);
-    try {
-      await aoSalvar(linha, c, v);
-    } catch {
-      setTexto(valorInput);
-    }
+    const v = novo.trim().startsWith('=') ? novo.trim() : c.tipo === 'data' || c.tipo === 'mes' ? novo || null : lerEntrada(c, novo);
+    if (!(await aoSalvar(linha, c, v))) setTexto(valorInput);
   }
 
   const prazo = c.tipo === 'prazo' ? calcularPrazo(c.formula?.regra, linha.dados[c.formula?.data ?? 'data_baixa'], linha.dados[c.formula?.tributacao ?? 'tributacao']) : null;
@@ -1157,6 +1311,7 @@ function ModalPendencias({
 
 function ModalNovaLinha({ aba, colunas, aoFechar, aoCriar }: { aba: AbaContabil; colunas: ColunaContabil[]; aoFechar: () => void; aoCriar: () => void }) {
   const { avisar } = useAvisos();
+  const { mes: competencia } = useContabil();
   const editaveis = colunas.filter((c) => !c.somente_leitura && !['soma', 'prazo', 'referencia', 'segredo'].includes(c.tipo));
   const [valores, setValores] = useState<Record<string, string>>({});
   const [empresa, setEmpresa] = useState<{ id: string; razao_social: string } | null>(null);
@@ -1199,7 +1354,7 @@ function ModalNovaLinha({ aba, colunas, aoFechar, aoCriar }: { aba: AbaContabil;
     }
     if (!Object.keys(dados).length) return avisar('alerta', 'Preencha pelo menos um campo.');
     setSalvando(true);
-    const { error } = await criarClienteNavegador().rpc('contabil_incluir_linha', { p_aba: aba.id, p_dados: dados, p_empresa: empresa?.id ?? null });
+    const { error } = await criarClienteNavegador().rpc('contabil_incluir_linha', { p_aba: aba.id, p_dados: dados, p_empresa: empresa?.id ?? null, p_competencia: competencia });
     setSalvando(false);
     if (error) return avisar('erro', error.message);
     avisar('sucesso', 'Linha incluída.');

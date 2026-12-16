@@ -4,8 +4,10 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { ArrowDown, ArrowUp, EyeOff, Lock, Pencil, Plus, Trash2 } from 'lucide-react';
 
+import { useContabil } from '@/components/contabil/MesContabil';
 import { AreaTexto, Botao, Campo, Carregando, Modal, ModalConfirmacao, Selecao, Selo, cn, useAvisos } from '@/components/ui';
-import type { AbaContabil, ColunaContabil, TipoAba, TipoColunaContabil } from '@/lib/contabil';
+import type { AbaContabil, ColunaContabil, EscopoColuna, TipoAba, TipoColunaContabil } from '@/lib/contabil';
+import { ESCOPOS, rotuloMes } from '@/lib/contabil-mes';
 import { criarClienteNavegador } from '@/lib/supabase/client';
 
 const TIPOS: { valor: TipoColunaContabil; rotulo: string }[] = [
@@ -18,6 +20,7 @@ const TIPOS: { valor: TipoColunaContabil; rotulo: string }[] = [
   { valor: 'data', rotulo: 'Data' },
   { valor: 'mes', rotulo: 'Mês/ano' },
   { valor: 'soma', rotulo: 'Soma de colunas (calculada)' },
+  { valor: 'acumulado', rotulo: 'Acumulado no ano (soma dos meses)' },
   { valor: 'referencia', rotulo: 'Valor da matriz (somente leitura)' },
   { valor: 'segredo', rotulo: 'Senha / dado sigiloso' },
 ];
@@ -63,6 +66,7 @@ export function EditorEstrutura({
   aoMudar: () => Promise<void> | void;
 }) {
   const { avisar } = useAvisos();
+  const { confirmar, mes } = useContabil();
   const supabase = useMemo(() => criarClienteNavegador(), []);
   const [abas, setAbas] = useState<AbaContabil[]>(abasVisiveis);
   const [abaId, setAbaId] = useState<string | null>(abaAtual ?? abasVisiveis[0]?.id ?? null);
@@ -77,7 +81,7 @@ export function EditorEstrutura({
   const aba = abas.find((a) => a.id === abaId) ?? null;
 
   const carregarAbas = useCallback(async () => {
-    const { data } = await supabase.from('contabil_abas').select('id, nome, tipo, restrita, descricao, ordem, ativa').order('ordem');
+    const { data } = await supabase.from('contabil_abas').select('id, nome, tipo, restrita, descricao, ordem, ativa, lista_modo').order('ordem');
     if (data) setAbas(data as AbaContabil[]);
   }, [supabase]);
 
@@ -111,8 +115,17 @@ export function EditorEstrutura({
     aoFechar();
   }
 
-  async function salvarAba(mudancas: Partial<AbaContabil>) {
+  async function salvarAba(mudancas: Partial<AbaContabil>, descricaoAcao?: string) {
     if (!aba) return;
+    const ok = await confirmar({
+      titulo: `Alterar a aba “${aba.nome}”?`,
+      mensagem: descricaoAcao ?? 'A mudança vale para toda a equipe do Contábil.',
+      rotuloConfirmar: 'Alterar',
+    });
+    if (!ok) {
+      await carregarAbas();
+      return;
+    }
     const { error } = await supabase.from('contabil_abas').update(mudancas).eq('id', aba.id);
     if (error) return avisar('erro', error.message);
     setMudou(true);
@@ -125,6 +138,7 @@ export function EditorEstrutura({
     const i = lista.findIndex((a) => a.id === aba.id);
     const j = i + direcao;
     if (j < 0 || j >= lista.length) return;
+    if (!(await confirmar({ titulo: 'Mover aba?', mensagem: `A aba “${aba.nome}” vai ${direcao < 0 ? 'para a esquerda' : 'para a direita'} para todos.` }))) return;
     [lista[i], lista[j]] = [lista[j], lista[i]];
     const resultados = await Promise.all(lista.map((a, k) => supabase.from('contabil_abas').update({ ordem: (k + 1) * 10 }).eq('id', a.id)));
     const falha = resultados.find((r) => r.error);
@@ -139,6 +153,7 @@ export function EditorEstrutura({
     const i = lista.findIndex((x) => x.id === c.id);
     const j = i + direcao;
     if (j < 0 || j >= lista.length) return;
+    if (!(await confirmar({ titulo: 'Mover coluna?', mensagem: `A coluna “${c.rotulo}” vai ${direcao < 0 ? 'para a esquerda (antes de' : 'para a direita (depois de'} “${lista[j].rotulo}”) para todos.` }))) return;
     [lista[i], lista[j]] = [lista[j], lista[i]];
     setColunas(lista);
     const resultados = await Promise.all(
@@ -175,8 +190,34 @@ export function EditorEstrutura({
       visivel_padrao: editando.visivel_padrao ?? true,
       oculta: !!editando.oculta,
       referencia: editando.tipo === 'referencia' ? editando.referencia || null : (editando.referencia ?? null),
-      formula: editando.tipo === 'soma' ? { colunas: editando.formula?.colunas ?? [] } : (editando.formula ?? null),
+      formula:
+        editando.tipo === 'soma'
+          ? { colunas: editando.formula?.colunas ?? [] }
+          : editando.tipo === 'acumulado'
+            ? { coluna: editando.formula?.coluna }
+            : (editando.formula ?? null),
     };
+    const escopoNovo = (editando.escopo ?? 'cadastro') as EscopoColuna;
+    const original = editando.id ? colunas.find((c) => c.id === editando.id) : null;
+    const mudaEscopo = !!original && (original.escopo ?? 'cadastro') !== escopoNovo;
+    if (registro.tipo === 'acumulado' && !registro.formula?.coluna) return avisar('alerta', 'Escolha a coluna mensal que será acumulada.');
+    const ok = await confirmar({
+      titulo: editando.id ? `Salvar a coluna “${rotulo}”?` : `Criar a coluna “${rotulo}”?`,
+      mensagem: (
+        <>
+          {editando.id ? 'As mudanças valem para todos que veem esta aba.' : `A coluna entra na aba ${aba.nome} para todos (como “${ESCOPOS.find((e) => e.valor === escopoNovo)?.rotulo}”).`}
+          {mudaEscopo && (
+            <span className="mt-2 block font-medium text-texto">
+              {escopoNovo === 'cadastro'
+                ? `A coluna deixa de ser por período: o valor de ${rotuloMes(mes)} volta a valer para todos os meses (os outros períodos ficam guardados).`
+                : `A coluna passa a ser “${ESCOPOS.find((e) => e.valor === escopoNovo)?.rotulo}”: o valor de hoje de cada empresa fica guardado no período de ${rotuloMes(mes)} e os outros meses começam vazios.`}
+            </span>
+          )}
+        </>
+      ),
+      rotuloConfirmar: editando.id ? 'Salvar' : 'Criar coluna',
+    });
+    if (!ok) return;
     if (registro.tipo === 'referencia' && !registro.referencia) return avisar('alerta', 'Escolha a coluna da matriz.');
     if (registro.tipo === 'soma' && !(registro.formula?.colunas?.length)) return avisar('alerta', 'Escolha as colunas que entram na soma.');
     setSalvando(true);
@@ -184,10 +225,18 @@ export function EditorEstrutura({
       ? await supabase.from('contabil_colunas').update(registro).eq('id', editando.id)
       : await supabase.from('contabil_colunas').insert({
           ...registro,
+          escopo: escopoNovo,
           aba_id: aba.id,
           chave: chaveDe(rotulo, colunas.map((c) => c.chave)),
           ordem: (Math.max(0, ...colunas.map((c) => c.ordem)) || 0) + 10,
         });
+    if (!error && mudaEscopo && original) {
+      const r = await supabase.rpc('contabil_mudar_escopo', { p_coluna: original.id, p_escopo: escopoNovo, p_competencia: mes });
+      if (r.error) {
+        setSalvando(false);
+        return avisar('erro', r.error.message);
+      }
+    }
     setSalvando(false);
     if (error) return avisar('erro', error.message);
     avisar('sucesso', editando.id ? 'Coluna atualizada.' : 'Coluna criada.');
@@ -256,13 +305,31 @@ export function EditorEstrutura({
               </div>
               <div className="mt-3 flex flex-wrap gap-4 text-sm">
                 <label className="flex items-center gap-2">
-                  <input type="checkbox" checked={aba.restrita} onChange={(e) => void salvarAba({ restrita: e.target.checked })} />
+                  <input type="checkbox" checked={aba.restrita} onChange={(e) => void salvarAba({ restrita: e.target.checked }, e.target.checked ? 'A aba passa a aparecer só para quem a receber em Acessos.' : 'A aba passa a aparecer para todos com acesso ao Contábil.')} />
                   Restrita (só aparece para quem receber a aba em Acessos)
                 </label>
                 {aba.tipo !== 'matriz' && (
                   <label className="flex items-center gap-2">
-                    <input type="checkbox" checked={aba.ativa !== false} onChange={(e) => void salvarAba({ ativa: e.target.checked })} />
+                    <input type="checkbox" checked={aba.ativa !== false} onChange={(e) => void salvarAba({ ativa: e.target.checked }, e.target.checked ? 'A aba volta a aparecer na planilha.' : 'A aba some da planilha para todos (os dados ficam guardados).')} />
                     Aba visível
+                  </label>
+                )}
+                {aba.tipo === 'lista' && (
+                  <label className="flex items-center gap-2">
+                    Linhas por mês:
+                    <select
+                      value={aba.lista_modo ?? 'acumulado'}
+                      onChange={(e) =>
+                        void salvarAba(
+                          { lista_modo: e.target.value as 'mes' | 'acumulado' },
+                          e.target.value === 'mes' ? 'Cada mês passa a mostrar só as linhas registradas naquele mês.' : 'Cada mês passa a mostrar as linhas registradas até ele (histórico acumulado).',
+                        )
+                      }
+                      className="h-8 rounded-lg border border-borda bg-white px-2 text-sm"
+                    >
+                      <option value="acumulado">Mostrar o histórico até o mês escolhido</option>
+                      <option value="mes">Só as linhas do mês escolhido</option>
+                    </select>
                   </label>
                 )}
               </div>
@@ -293,6 +360,18 @@ export function EditorEstrutura({
                           <option key={t.valor} value={t.valor}>{t.rotulo}</option>
                         ))}
                       </Selecao>
+                      <Selecao
+                        rotulo="Valor da coluna"
+                        value={editando.escopo ?? 'cadastro'}
+                        disabled={!!editando.campo_empresa || editando.escopo === 'legado' || ['soma', 'prazo', 'referencia', 'acumulado'].includes(editando.tipo ?? '')}
+                        onChange={(e) => setEditando({ ...editando, escopo: e.target.value as EscopoColuna })}
+                        title={ESCOPOS.find((x) => x.valor === (editando.escopo ?? 'cadastro'))?.descricao}
+                      >
+                        {editando.escopo === 'legado' && <option value="legado">Coluna antiga (um mês por coluna)</option>}
+                        {ESCOPOS.map((x) => (
+                          <option key={x.valor} value={x.valor}>{x.rotulo}</option>
+                        ))}
+                      </Selecao>
                       <Campo rotulo="Largura (px)" type="number" min={60} max={600} value={editando.largura ?? 140} onChange={(e) => setEditando({ ...editando, largura: Number(e.target.value) })} />
                       {(editando.tipo === 'lista' || editando.tipo === 'status') && (
                         <div className="sm:col-span-2">
@@ -304,6 +383,14 @@ export function EditorEstrutura({
                           <option value="">—</option>
                           {colunasMatriz.filter((c) => !c.campo_empresa).map((c) => (
                             <option key={c.chave} value={c.chave}>{c.grupo ? `${c.grupo} — ` : ''}{c.rotulo}</option>
+                          ))}
+                        </Selecao>
+                      )}
+                      {editando.tipo === 'acumulado' && (
+                        <Selecao rotulo="Coluna mensal acumulada" value={editando.formula?.coluna ?? ''} onChange={(e) => setEditando({ ...editando, formula: { coluna: e.target.value } })}>
+                          <option value="">—</option>
+                          {colunasNumericas.filter((c) => c.escopo === 'mensal').map((c) => (
+                            <option key={c.chave} value={c.chave}>{c.rotulo}</option>
                           ))}
                         </Selecao>
                       )}
@@ -378,6 +465,7 @@ export function EditorEstrutura({
                           {c.fixa && ' · congelada'}
                           {!c.visivel_padrao && ' · escondida por padrão'}
                           {c.campo_empresa && ' · cadastro da empresa'}
+                          {c.escopo && c.escopo !== 'cadastro' && (c.escopo === 'legado' ? ' · coluna antiga (consulta)' : ` · ${ESCOPOS.find((x) => x.valor === c.escopo)?.rotulo.toLowerCase()}`)}
                         </p>
                       </div>
                       {c.oculta && <EyeOff className="h-4 w-4 shrink-0" aria-label="Oculta de todos" />}
@@ -431,6 +519,7 @@ export function EditorEstrutura({
 
 function ModalNovaAba({ existentes, ordem, aoFechar, aoCriar }: { existentes: string[]; ordem: number; aoFechar: () => void; aoCriar: (id: string) => void }) {
   const { avisar } = useAvisos();
+  const { confirmar } = useContabil();
   const [nome, setNome] = useState('');
   const [tipo, setTipo] = useState<TipoAba>('empresas');
   const [descricao, setDescricao] = useState('');
@@ -439,6 +528,7 @@ function ModalNovaAba({ existentes, ordem, aoFechar, aoCriar }: { existentes: st
 
   async function criar() {
     if (!nome.trim()) return avisar('alerta', 'Informe o nome da aba.');
+    if (!(await confirmar({ titulo: `Criar a aba “${nome.trim()}”?`, mensagem: 'A aba nova aparece na planilha do Contábil (depois você inclui as colunas).', rotuloConfirmar: 'Criar aba' }))) return;
     const id = chaveDe(nome, existentes).slice(0, 40);
     setSalvando(true);
     const { error } = await criarClienteNavegador()

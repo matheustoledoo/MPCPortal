@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import Link from 'next/link';
 import {
@@ -16,15 +16,17 @@ import {
   Scale,
   Sparkles,
   TrendingUp,
+  UserCheck,
   UserX,
 } from 'lucide-react';
 
 import { Anel, BarraSegmentada, BarrasEmpilhadas, BarrasSimples } from '@/components/contabil/Graficos';
 import { FiltroResponsavel } from '@/components/contabil/FiltroResponsavel';
+import { useContabil } from '@/components/contabil/MesContabil';
 import { usePlanilhasContabil } from '@/components/contabil/useContabil';
 import { CabecalhoPagina } from '@/components/layout/CabecalhoPagina';
 import { Botao, CabecalhoCartao, Carregando, Cartao, EstadoErro, cn } from '@/components/ui';
-import { CATEGORIAS, brl, type LinhaContabil } from '@/lib/contabil';
+import { CATEGORIAS, brl, normalizar, type LinhaContabil, type PessoaContabil } from '@/lib/contabil';
 import {
   CLASSES_FECHAMENTO,
   MESES_CURTOS,
@@ -32,7 +34,6 @@ import {
   alertasDeLimite,
   atrasosDeFechamento,
   cargaPorResponsavel,
-  competenciaEmTrabalho,
   competencias,
   contarPor,
   divergenciasLegalizacao,
@@ -45,6 +46,8 @@ import {
   resumirMes,
   type LimitesFaturamento,
 } from '@/lib/contabil-painel';
+import { anoDe, chaveFech, rotuloMes } from '@/lib/contabil-mes';
+import { criarClienteNavegador } from '@/lib/supabase/client';
 
 const SEGMENTOS = CLASSES_FECHAMENTO.filter((c) => c.valor !== 'fora');
 const brlCurto = (v: number) =>
@@ -53,8 +56,15 @@ const pct = (v: number) => `${Math.round(v * 100)}%`;
 const dataBr = (iso: string) => iso.split('-').reverse().join('/');
 
 export function PainelContabil({ nome, limites, pendenciasLegalizacao }: { nome: string; limites: LimitesFaturamento; pendenciasLegalizacao: number }) {
-  const { dados, carregando, erro, recarregar } = usePlanilhasContabil(['fechamento', 'faturamento', 'lucros_reinf', 'baixadas']);
+  const { mes, emTrabalho } = useContabil();
+  const { dados, carregando, erro, recarregar } = usePlanilhasContabil(['fechamento', 'faturamento', 'lucros_reinf', 'baixadas'], { competencia: mes, serie: true });
   const [responsavel, setResponsavel] = useState<string | null>(null);
+  const [pessoas, setPessoas] = useState<PessoaContabil[] | null>(null);
+  useEffect(() => {
+    void criarClienteNavegador()
+      .rpc('contabil_pessoas')
+      .then(({ data, error }) => setPessoas(error ? [] : ((data as PessoaContabil[] | null) ?? [])));
+  }, [dados]);
 
   const matriz = dados.fechamento;
   const todas = useMemo(() => matriz?.linhas ?? [], [matriz]);
@@ -70,7 +80,8 @@ export function PainelContabil({ nome, limites, pendenciasLegalizacao }: { nome:
 
   const comps = useMemo(() => competencias(matriz?.colunas ?? []), [matriz]);
   const resumos = useMemo(() => comps.map((c) => resumirMes(linhas, c)), [comps, linhas]);
-  const atual = useMemo(() => competenciaEmTrabalho(comps.map((c) => resumirMes(todas, c))), [comps, todas]);
+  // O mês do painel é o escolhido no topo (o mesmo da planilha e do fechamento).
+  const atual = useMemo(() => comps.find((c) => c.chave === chaveFech(mes)) ?? null, [comps, mes]);
   const resumoAtual = resumos.find((r) => r.competencia.chave === atual?.chave) ?? null;
   const atrasos = useMemo(() => atrasosDeFechamento(linhas, comps, atual), [linhas, comps, atual]);
   const carga = useMemo(() => cargaPorResponsavel(todas, atual), [todas, atual]);
@@ -79,7 +90,7 @@ export function PainelContabil({ nome, limites, pendenciasLegalizacao }: { nome:
 
   const fatLinhas = useMemo(() => porEmpresa(dados.faturamento?.linhas), [porEmpresa, dados.faturamento]);
   const faturamento = useMemo(() => faturamentoPorMes(fatLinhas, dados.faturamento?.colunas ?? []), [fatLinhas, dados.faturamento]);
-  const anoFat = faturamento[0]?.ano ?? new Date().getFullYear();
+  const anoFat = anoDe(mes);
   const totalFat = faturamento.reduce((s, m) => s + m.total, 0);
   const mesesComFat = faturamento.filter((m) => m.total > 0);
   const limitesAlerta = useMemo(() => alertasDeLimite(fatLinhas, anoFat, limites), [fatLinhas, anoFat, limites]);
@@ -95,7 +106,10 @@ export function PainelContabil({ nome, limites, pendenciasLegalizacao }: { nome:
   const prioridades = contarPor(carteira, (l) => String(l.dados.prioridade ?? '')).filter((p) => /^P\d$/.test(p.rotulo)).sort((a, b) => a.rotulo.localeCompare(b.rotulo));
 
   const primeiroNome = nome.split(' ')[0] ?? '';
-  const linkFechamento = (chave?: string) => `/contabil/fechamento?${new URLSearchParams({ ...(chave ? { mes: chave } : {}), ...(responsavel ? { resp: responsavel } : {}) })}`;
+  const linkFechamento = (chave?: string) =>
+    `/contabil/fechamento?${new URLSearchParams({ mes: chave ? chave.replace(/^fech_(\d{4})_(\d{2})$/, '$1-$2') : mes, ...(responsavel ? { resp: responsavel } : {}) })}`;
+  const comMes = (href: string) => `${href}${href.includes('?') ? '&' : '?'}mes=${mes}`;
+  const conferencia = useMemo(() => conferir(todas, pessoas ?? []), [todas, pessoas]);
 
   if (erro && !matriz) {
     return (
@@ -110,13 +124,13 @@ export function PainelContabil({ nome, limites, pendenciasLegalizacao }: { nome:
     <>
       <CabecalhoPagina
         titulo={primeiroNome ? `Bom trabalho, ${primeiroNome}` : 'Painel do Contábil'}
-        descricao="Como está a carteira do Contábil agora: fechamento do mês, conciliações, faturamento, prazos e o que pede atenção. Clique em qualquer bloco para abrir os detalhes."
+        descricao={`Como está a carteira do Contábil em ${rotuloMes(mes)}: fechamento, conciliações, faturamento, prazos e o que pede atenção. Troque o mês no topo para ver outro período.`}
         acoes={
           <>
             <Botao variante="fantasma" tamanho="icone" onClick={() => void recarregar()} aria-label="Atualizar" title="Atualizar">
               <RefreshCw className={cn('h-4 w-4', carregando && 'animate-spin')} />
             </Botao>
-            <Link href="/contabil" className="inline-flex items-center gap-1.5 rounded-lg bg-marca-700 px-3 py-2 text-sm font-medium text-white hover:bg-marca-800">
+            <Link href={comMes('/contabil')} className="inline-flex items-center gap-1.5 rounded-lg bg-marca-700 px-3 py-2 text-sm font-medium text-white hover:bg-marca-800">
               Abrir planilha <ArrowRight className="h-4 w-4" />
             </Link>
           </>
@@ -135,15 +149,15 @@ export function PainelContabil({ nome, limites, pendenciasLegalizacao }: { nome:
 
           {/* Indicadores */}
           <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-            <Bloco href="/contabil/empresas" rotulo="Carteira em andamento" valor={carteira.length.toLocaleString('pt-BR')} icone={<Building2 className="h-4.5 w-4.5" />}
+            <Bloco href={comMes('/contabil')} rotulo="Carteira em andamento" valor={carteira.length.toLocaleString('pt-BR')} icone={<Building2 className="h-4.5 w-4.5" />}
               detalhe={tributacao.slice(0, 4).map((t) => `${t.rotulo} ${t.total}`).join(' · ')} />
             <Bloco href={linkFechamento(atual?.chave)} rotulo={atual ? `Fechamento de ${MESES_EXTENSO[atual.mes - 1]}` : 'Fechamento'} tom="sucesso"
               valor={resumoAtual ? pct(resumoAtual.progresso) : '—'} icone={<CircleCheckBig className="h-4.5 w-4.5" />}
-              detalhe={resumoAtual ? `${resumoAtual.encerrado} de ${resumoAtual.base} empresas encerradas` : 'Sem colunas de fechamento visíveis'} />
+              detalhe={resumoAtual ? `${resumoAtual.encerrado} de ${resumoAtual.base} empresas encerradas` : 'A coluna Fechamento não está visível para você'} />
             <Bloco href={linkFechamento()} rotulo="Fechamentos atrasados" tom={atrasos.length ? 'alerta' : 'sucesso'} valor={atrasos.length.toLocaleString('pt-BR')}
               icone={<AlertTriangle className="h-4.5 w-4.5" />} detalhe={atual ? `empresas com mês anterior a ${MESES_CURTOS[atual.mes - 1]} ainda em aberto` : '—'} />
             {dados.faturamento ? (
-              <Bloco href="/contabil?aba=faturamento" rotulo={`Faturamento lançado ${anoFat}`} tom="info" valor={brlCurto(totalFat)} icone={<TrendingUp className="h-4.5 w-4.5" />}
+              <Bloco href={comMes('/contabil?aba=faturamento')} rotulo={`Faturamento lançado ${anoFat}`} tom="info" valor={brlCurto(totalFat)} icone={<TrendingUp className="h-4.5 w-4.5" />}
                 detalhe={mesesComFat.length ? `média de ${brlCurto(totalFat / mesesComFat.length)} por mês lançado` : 'nenhum mês lançado'} />
             ) : (
               <Bloco href="/contabil?pendencias=1" rotulo="Sem cadastro no Contábil" tom="alerta" valor={pendenciasLegalizacao} icone={<Link2 className="h-4.5 w-4.5" />} detalhe="empresas ativas da Legalização" />
@@ -174,7 +188,10 @@ export function PainelContabil({ nome, limites, pendenciasLegalizacao }: { nome:
               </Cartao>
 
               <Cartao className="flex flex-col">
-                <CabecalhoCartao titulo={atual ? `Mês em trabalho: ${atual.rotulo}` : 'Mês em trabalho'} descricao="O mês mais recente com fechamento em curso." />
+                <CabecalhoCartao
+                  titulo={atual ? `Fechamento de ${atual.rotulo}` : 'Fechamento do mês'}
+                  descricao={mes === emTrabalho ? 'O mês em trabalho: o mais recente com fechamento em curso.' : `Mês escolhido no topo. O mês em trabalho é ${rotuloMes(emTrabalho)}.`}
+                />
                 {resumoAtual && (
                   <div className="flex flex-1 flex-col gap-4 p-5">
                     <div className="flex items-center gap-4">
@@ -280,7 +297,7 @@ export function PainelContabil({ nome, limites, pendenciasLegalizacao }: { nome:
                 <CabecalhoCartao
                   titulo={`Faturamento lançado em ${anoFat}`}
                   descricao="Soma dos valores lançados na aba Faturamento, por mês. Passe o mouse para ver o total e quantas empresas lançaram."
-                  acoes={<Link href="/contabil?aba=faturamento" className="text-xs font-medium text-marca-700 hover:underline">Abrir aba</Link>}
+                  acoes={<Link href={comMes('/contabil?aba=faturamento')} className="text-xs font-medium text-marca-700 hover:underline">Abrir aba</Link>}
                 />
                 <div className="px-5 pb-4 pt-3">
                   <BarrasSimples
@@ -304,7 +321,7 @@ export function PainelContabil({ nome, limites, pendenciasLegalizacao }: { nome:
                     {CATEGORIAS.map((c) => {
                       const n = linhas.filter((l) => (l.categoria ?? 'ativa') === c.valor).length;
                       return n ? (
-                        <Link key={c.valor} href={`/contabil/empresas?situacao=${c.valor}`} className="inline-flex items-center gap-1.5 rounded-full border border-borda px-2.5 py-0.5 text-xs text-texto-suave hover:bg-superficie">
+                        <Link key={c.valor} href={comMes(`/contabil?situacao=${c.valor}`)} className="inline-flex items-center gap-1.5 rounded-full border border-borda px-2.5 py-0.5 text-xs text-texto-suave hover:bg-superficie">
                           <span className="h-2.5 w-2.5 rounded-full" style={{ background: c.cor }} />
                           {c.rotulo} <strong className="tabular-nums text-texto">{n}</strong>
                         </Link>
@@ -317,6 +334,8 @@ export function PainelContabil({ nome, limites, pendenciasLegalizacao }: { nome:
               </div>
             </Cartao>
           </div>
+
+          <Conferencia dados={conferencia} carregando={pessoas === null} mes={mes} />
 
           {/* Radar de atenção */}
           <Cartao>
@@ -331,7 +350,7 @@ export function PainelContabil({ nome, limites, pendenciasLegalizacao }: { nome:
                 titulo="Declarações de encerramento"
                 valor={prazosAbertos.length}
                 texto={prazosAbertos.length ? `${prazosAbertos.filter((p) => p.situacao === 'vencido').length} vencida(s) sem entrega anotada · ${prazosAbertos.filter((p) => p.situacao === 'proximo').length} vencem em 30 dias` : 'Nenhum prazo de DEFIS, ECD ou ECF em aberto.'}
-                href="/contabil/obrigacoes"
+                href={comMes('/contabil/obrigacoes')}
                 itens={prazosAbertos.slice(0, 3).map((p) => `${p.declaracao} · ${String(p.linha.dados.razao_social ?? '')} · ${dataBr(p.data)}`)}
               />
               {proximaReinf && (
@@ -341,7 +360,7 @@ export function PainelContabil({ nome, limites, pendenciasLegalizacao }: { nome:
                   titulo={`${proximaReinf.rotulo} — até ${dataBr(proximaReinf.prazo!)}`}
                   valor={proximaReinf.pendente + proximaReinf.semMarcacao}
                   texto={`${proximaReinf.entregue} entregue(s) · ${proximaReinf.pendente} pendente(s) · ${proximaReinf.semMarcacao} sem marcação`}
-                  href="/contabil/obrigacoes#reinf"
+                  href={`${comMes('/contabil/obrigacoes')}#reinf`}
                 />
               )}
               <Radar
@@ -495,5 +514,131 @@ function Radar({
         </Link>
       )}
     </div>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/* Conferência: a planilha bate com o cadastro de pessoas?                     */
+/* -------------------------------------------------------------------------- */
+
+interface LinhaConferencia {
+  pessoa: PessoaContabil | null;
+  nome: string;
+  /** Empresas na matriz (que você vê) com este responsável. */
+  planilha: number;
+  carteiraPlanilha: number;
+  /** O que o banco registra para a pessoa (contabil_pessoas). */
+  banco: number | null;
+  ok: boolean;
+  obs: string;
+}
+
+function conferir(linhas: LinhaContabil[], pessoas: PessoaContabil[]) {
+  const porId = new Map<string, LinhaContabil[]>();
+  const semVinculo = new Map<string, LinhaContabil[]>();
+  for (const l of linhas) {
+    if (l.responsavel_id) porId.set(l.responsavel_id, [...(porId.get(l.responsavel_id) ?? []), l]);
+    else {
+      const nome = String(l.responsavel ?? '').trim() || 'Sem responsável';
+      semVinculo.set(nome, [...(semVinculo.get(nome) ?? []), l]);
+    }
+  }
+  const itens: LinhaConferencia[] = pessoas.map((p) => {
+    const ls = porId.get(p.id) ?? [];
+    const diferenca = ls.length !== p.empresas;
+    return {
+      pessoa: p,
+      nome: p.nome,
+      planilha: ls.length,
+      carteiraPlanilha: ls.filter(naCarteira).length,
+      banco: p.empresas,
+      ok: !diferenca && (p.ativo || ls.length === 0),
+      obs: !p.ativo
+        ? 'Usuária inativa com empresas — use “Substituir funções” em Acessos.'
+        : diferenca
+          ? 'Parte da carteira está fora do que você pode ver.'
+          : '',
+    };
+  });
+  // Responsáveis escritos na planilha que não são usuários do portal.
+  for (const [nome, ls] of semVinculo) {
+    const na = normalizar(nome) === 'n/a' || nome === 'Sem responsável';
+    itens.push({
+      pessoa: null,
+      nome,
+      planilha: ls.length,
+      carteiraPlanilha: ls.filter(naCarteira).length,
+      banco: null,
+      ok: false,
+      obs: na ? 'Empresas sem responsável definido (N/A).' : 'Nome que não corresponde a nenhum usuário do portal.',
+    });
+  }
+  const vinculadas = linhas.filter((l) => !!l.responsavel_id).length;
+  return { itens: itens.sort((a, b) => Number(!a.pessoa) - Number(!b.pessoa) || b.planilha - a.planilha), total: linhas.length, vinculadas };
+}
+
+function Conferencia({ dados, carregando, mes }: { dados: ReturnType<typeof conferir>; carregando: boolean; mes: string }) {
+  const problemas = dados.itens.filter((i) => !i.ok && i.planilha > 0).length;
+  return (
+    <Cartao>
+      <CabecalhoCartao
+        titulo={<span className="inline-flex items-center gap-1.5"><UserCheck className="h-4 w-4 text-marca-600" /> Conferência: planilha × usuários do portal</span>}
+        descricao={`Cada responsável da planilha é um usuário do portal ligado ao Contábil. ${dados.vinculadas} de ${dados.total} empresas da matriz estão ligadas a um usuário; a coluna “No cadastro” é a contagem do banco para a mesma pessoa.`}
+        acoes={
+          <span className={cn('rounded-full px-2 py-0.5 text-xs font-semibold', problemas ? 'bg-alerta-suave text-alerta' : 'bg-sucesso-suave text-sucesso')}>
+            {problemas ? `${problemas} ponto(s) para ver` : 'Tudo batendo'}
+          </span>
+        }
+      />
+      {carregando ? (
+        <div className="p-5"><Carregando /></div>
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead className="bg-superficie text-left text-[11px] uppercase tracking-wide text-texto-fraco">
+              <tr>
+                <th className="px-5 py-2 font-semibold">Responsável</th>
+                <th className="px-3 py-2 text-right font-semibold">Na planilha</th>
+                <th className="px-3 py-2 text-right font-semibold">Em andamento</th>
+                <th className="px-3 py-2 text-right font-semibold">No cadastro</th>
+                <th className="px-5 py-2 font-semibold">Situação</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-borda">
+              {dados.itens.map((i) => (
+                <tr key={i.pessoa?.id ?? `t:${i.nome}`}>
+                  <td className="px-5 py-2">
+                    <span className="font-medium text-texto">{i.nome}</span>
+                    {i.pessoa && (
+                      <span className="ml-2 text-[11px] text-texto-fraco">
+                        {[i.pessoa.admin_contabil ? 'admin do Contábil' : null, i.pessoa.area, i.pessoa.ativo ? null : 'inativa'].filter(Boolean).join(' · ')}
+                      </span>
+                    )}
+                  </td>
+                  <td className="px-3 py-2 text-right tabular-nums">
+                    {i.planilha ? (
+                      <Link className="text-marca-700 hover:underline" href={`/contabil?mes=${mes}&resp=${encodeURIComponent(i.nome.toUpperCase())}`}>{i.planilha}</Link>
+                    ) : (
+                      <span className="text-texto-fraco">0</span>
+                    )}
+                  </td>
+                  <td className="px-3 py-2 text-right tabular-nums">{i.carteiraPlanilha}</td>
+                  <td className="px-3 py-2 text-right tabular-nums">{i.banco ?? '—'}</td>
+                  <td className="px-5 py-2 text-xs">
+                    {i.ok ? (
+                      <span className="inline-flex items-center gap-1 text-sucesso"><CircleCheckBig className="h-3.5 w-3.5" /> {i.planilha ? 'Batendo' : 'Sem empresas na carteira'}</span>
+                    ) : (
+                      <span className={cn('inline-flex items-center gap-1', i.planilha ? 'text-alerta' : 'text-texto-suave')}>
+                        <AlertTriangle className="h-3.5 w-3.5" /> {i.obs}
+                      </span>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </Cartao>
   );
 }
