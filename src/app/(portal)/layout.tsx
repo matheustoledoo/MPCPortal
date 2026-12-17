@@ -1,7 +1,10 @@
+import { Suspense } from 'react';
+
 import { redirect } from 'next/navigation';
 
 import { BarraSuperior } from '@/components/layout/BarraSuperior';
 import { MenuLateral } from '@/components/layout/MenuLateral';
+import { RastreadorAtividade } from '@/components/layout/RastreadorAtividade';
 import { ServidorIndisponivel } from '@/components/ServidorIndisponivel';
 import { PERMISSOES, pode } from '@/lib/permissoes';
 import { criarClienteServidor, obterResultadoPerfil } from '@/lib/supabase/server';
@@ -41,6 +44,10 @@ export default async function LayoutPortal({ children }: { children: React.React
         <BarraSuperior perfil={perfil} />
         {children}
       </div>
+      {/* Invisível: registra tempo de uso e navegação para o monitoramento do administrador. */}
+      <Suspense fallback={null}>
+        <RastreadorAtividade />
+      </Suspense>
     </div>
   );
 }

@@ -5,6 +5,7 @@ import { useState, type FormEvent } from 'react';
 import { Eye, EyeOff, Lock, Mail } from 'lucide-react';
 
 import { Botao, Campo } from '@/components/ui';
+import { marcarLoginAtividade, registrarLoginFalhou } from '@/lib/rastreamento';
 import { criarClienteNavegador } from '@/lib/supabase/client';
 
 /** Traduz os erros do Supabase Auth para mensagens úteis em português. */
@@ -49,6 +50,10 @@ export function FormularioLogin({ proximo }: { proximo?: string }) {
       });
 
       if (error) {
+        // Senha/e-mail errados entram no monitoramento de segurança (só o e-mail, nunca a senha).
+        if (error.message.toLowerCase().includes('invalid login credentials')) {
+          await registrarLoginFalhou(supabase, email.trim().toLowerCase());
+        }
         setErro(traduzirErro(error.message));
         return;
       }
@@ -93,6 +98,9 @@ export function FormularioLogin({ proximo }: { proximo?: string }) {
       // sabe qual é a primeira tela que este usuário realmente pode abrir.
       const destino =
         proximo && proximo.startsWith('/') && !proximo.startsWith('//') ? proximo : '/';
+
+      // A primeira sessão de atividade depois daqui fica marcada como login.
+      marcarLoginAtividade();
 
       // Navegação completa em vez de router.replace + router.refresh.
       // Os dois juntos competiam: o refresh recarregava /login e cancelava a

@@ -555,3 +555,73 @@ trava mês nem substitui funções; o valor gravado em 2030-01 não aparece em 2
 começa zerado); fórmula gravada volta com valor e fórmula; mês travado recusa gravação; a
 substituição total moveu as 97 empresas da colaboradora para a outra pessoa. Conferido depois que
 nada ficou no banco.
+
+## 10. Monitoramento de atividade (migration 0038)
+
+### 10.1 Quem vê e quem grava
+
+| Tabela | Leitura direta | Escrita direta |
+| --- | --- | --- |
+| `atividade_sessoes` (uma por aba: início, fim, IP, navegador, aparelho, segundos por estado) | só administrador geral (`is_admin()`) | ninguém — só pelas RPCs `atividade_*` |
+| `atividade_minutos` (estado de cada minuto por pessoa: ativo, ocioso, segundo plano) | só administrador geral | ninguém — só por `atividade_pulso` |
+| `atividade_eventos` (login, logout, abriu, tela, clique, erro, login falhou) | só administrador geral | ninguém — só pelas RPCs |
+| `monitoramento_config` (expediente) | só administrador geral | via `monitor_salvar_expediente` (administrador geral) |
+
+- **Coleta:** `atividade_iniciar`, `atividade_pulso` e `atividade_encerrar` são `SECURITY DEFINER`
+  com `auth.uid()`: cada pessoa só grava sobre ela mesma. Pulso numa sessão de outra pessoa, encerrada
+  ou parada há mais de 30 min responde `{"nova": true}` e não grava nada. Pelo pulso só entram os
+  tipos `pagina`, `clique` e `erro`, com tamanho limitado. `anon` não executa essas funções.
+- **Senha errada:** `atividade_login_falhou` é a única chamável por `anon` (a pessoa ainda não
+  entrou). Grava só o e-mail digitado, o IP e o navegador — nunca a senha — e tem limite (30 por
+  e-mail e 300 no total por hora).
+- **Painel:** todas as `monitor_*` começam por `monitor_exigir_admin()` e recusam quem não é
+  administrador geral. A página `/monitoramento` também confere `ehAdmin` e manda para `/sem-acesso`.
+  A permissão `admin.monitoramento` está em `PERMISSOES_SOMENTE_ADMIN` e **não** está no catálogo:
+  não aparece na tela de Usuários e não pode ser concedida a ninguém.
+- **Nenhuma chave administrativa no navegador:** o rastreador e o painel usam o cliente comum
+  (chave publicável + sessão do usuário); a decisão é do banco.
+
+### 10.2 O que é registrado e o que não é
+
+| Registrado | Não registrado |
+| --- | --- |
+| login, saída, abertura de aba, aparelho, navegador, resolução, IP | o que se digita em qualquer campo, busca ou senha |
+| estado de cada minuto (ativo, ocioso, segundo plano) | conteúdo de mensagens (a tela de Mensagens tem `data-sem-rastreio`) |
+| tela aberta (endereço sem parâmetros de busca, título da página) | valores de células, documentos ou arquivos |
+| rótulo do botão/link/aba clicado (e-mails e números com 5+ dígitos mascarados; dentro de tabelas, só "Item de tabela") | movimento do mouse, teclas, capturas de tela |
+| erros de tela (até 5 por página) | nada fora do portal |
+
+As alterações de dados (criou, editou, excluiu, com antes × depois) vêm de `audit_logs`, que já
+existia (migration 0004). A gravação de `profiles.ultimo_acesso` em cada login não conta como
+"edição" nos totais.
+
+**Retenção:** cliques são apagados depois de ~13 meses (400 dias); sessões, minutos e os demais
+eventos ficam. Se a empresa definir outro prazo, basta ajustar o intervalo em `atividade_iniciar`.
+
+**Alertas** (`monitor_alertas`, só leitura): senha errada, uso fora do expediente (padrão
+08:00–18:00, seg a sex, editável na aba Segurança), aparelho novo, IP novo, IPs diferentes ao mesmo
+tempo, muitas exclusões, exportações, acesso a dado confidencial e erros de tela. São sinais para
+conferir, não conclusões.
+
+### 10.3 LGPD e transparência
+
+O monitoramento trata dados pessoais de quem trabalha no escritório (IP, horários, aparelho, o que
+fez no sistema). A finalidade é a segurança e a gestão do próprio sistema da empresa, e o que se
+coleta foi reduzido ao necessário (nada do que é digitado). Recomendação: **informar a equipe** —
+por exemplo no regulamento interno ou num comunicado — de que o uso do portal é registrado, o que é
+registrado e por quanto tempo, e limitar o acesso ao painel ao administrador geral (como está).
+
+### 10.4 Testes executados (17/12/2026)
+
+`supabase/testes/monitoramento.sql`, em transação desfeita no final, com usuários reais simulados
+pelo JWT: a colaboradora grava o próprio pulso, lê 0 linhas das tabelas direto, não insere direto,
+não abre o resumo nem os registros (recusado), e o pulso na sessão de outra pessoa volta
+`{"nova": true}`; `anon` não inicia sessão; o administrador vê o resumo (1 login, 1 tela, 1 clique),
+a pessoa online, o IP do dia (primeiro IP do `x-forwarded-for`), a senha errada, os registros e os
+alertas. Conferido depois que nada ficou no banco.
+
+Os testes de tela rodaram com o rastreador interceptado (as chamadas `atividade_*` respondidas
+pelo próprio teste), para não gravar atividade de teste no banco.
+
+Os avisos do Supabase para as funções novas são os mesmos `SECURITY DEFINER` das demais RPCs do
+portal; `atividade_login_falhou` liberada para `anon` é intencional (ver 10.1).
