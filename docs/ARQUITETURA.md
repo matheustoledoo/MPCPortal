@@ -203,6 +203,38 @@ Responsáveis são usuários (`contabil_empresas.responsavel_id`); um gatilho ma
 criam tarefas e, ao concluir, gravam o valor combinado na célula de origem; concluir a tarefa
 conclui a obrigação e vice-versa.
 
+### Monitoramento: coleta leve, cálculo no banco
+
+```
+RastreadorAtividade (layout do portal, 1 por aba)
+  ├─ abre a aba ─────────▶ atividade_iniciar()  → atividade_sessoes + evento login/abriu
+  ├─ a cada 30 s ────────▶ atividade_pulso()    → atividade_minutos (estado do minuto)
+  │                                              + atividade_eventos (telas, cliques, erros)
+  ├─ pagehide ───────────▶ pulso com keepalive
+  └─ Sair ───────────────▶ atividade_encerrar('logout')
+Login com senha errada ──▶ atividade_login_falhou()  (anon, com limite)
+Alterações de dados ─────▶ audit_logs (gatilho já existente)
+
+/monitoramento ──▶ monitor_resumo · monitor_agora · monitor_registros · monitor_alertas
+/monitoramento/pessoa/[id] ──▶ monitor_pessoa_dia · monitor_pessoa_aparelhos · os mesmos acima
+```
+
+- **O navegador manda pouco.** O estado do minuto é decidido no navegador (aba escondida →
+  segundo plano; interação nos últimos 2 min → ativo; senão ocioso) e vai num pulso só. O banco
+  guarda um registro por pessoa por minuto (`atividade_minutos`, chave `(usuario_id, minuto)`): duas
+  abas abertas no mesmo minuto não contam em dobro — fica o estado "mais ativo".
+- **O banco agrega.** As `monitor_*` devolvem o período já somado por pessoa, dia, hora e tela,
+  no fuso `America/Sao_Paulo`; o navegador só soma por time e desenha
+  (`src/lib/monitoramento-painel.ts`, funções puras testadas). Os gráficos são HTML/SVG simples,
+  sem biblioteca.
+- **Uma sessão por aba**, guardada em `sessionStorage`. Se o banco responder `{"nova": true}`
+  (sessão encerrada, de outra pessoa ou parada há mais de 30 min), o rastreador abre outra.
+- **Rótulos seguros.** `rotuloSeguro`, `limparRota` e `limparTitulo` (`src/lib/monitoramento.ts`)
+  cortam o texto, mascaram e-mails e números longos e tiram parâmetros de busca antes de enviar.
+  Qualquer área marcada com `data-sem-rastreio` é ignorada.
+- **Rotas e módulos** vêm de uma tabela única (`TELAS` em `src/lib/monitoramento.ts`): tela nova
+  aparece com nome próprio no painel acrescentando uma linha ali; sem isso aparece pelo endereço.
+
 ---
 
 ## Fluxo de autenticação
@@ -210,7 +242,7 @@ conclui a obrigação e vice-versa.
 ```
 /login
   └─ signInWithPassword
-       ├─ credenciais inválidas → mensagem específica em português
+       ├─ credenciais inválidas → mensagem específica em português (+ atividade_login_falhou)
        ├─ perfil inexistente    → signOut + "procure o administrador"
        ├─ perfil inativo        → signOut + "acesso desativado"
        └─ sucesso → grava ultimo_acesso

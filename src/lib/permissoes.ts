@@ -98,6 +98,12 @@ export const PERMISSOES = {
   gerenciarUsuarios: 'admin.usuarios.gerenciar',
   concederPermissoes: 'admin.usuarios.permissoes',
   gerenciarAtribuicoes: 'admin.atribuicoes.gerenciar',
+  /**
+   * Monitoramento de atividade: exclusivo do administrador geral. A chave não
+   * existe em `permissoes_catalogo`, então nem dá para concedê-la a outra
+   * pessoa — e o banco confere `is_admin()` em cada leitura.
+   */
+  monitoramento: 'admin.monitoramento',
 } as const;
 
 /** Permissões que NUNCA podem ser concedidas a quem não é admin. */
@@ -112,6 +118,7 @@ export const PERMISSOES_SOMENTE_ADMIN: string[] = [
   // decisão do administrador — diferente de editar os registros.
   PERMISSOES.personalizarColunas,
   PERMISSOES.tabelasFerramentas,
+  PERMISSOES.monitoramento,
 ];
 
 /* -------------------------------------------------------------------------- */
@@ -239,6 +246,7 @@ export const ROTAS_PROTEGIDAS: { rota: string; permissao: string }[] = [
   { rota: '/usuarios', permissao: PERMISSOES.gerenciarUsuarios },
   { rota: '/auditoria', permissao: PERMISSOES.telaAuditoria },
   { rota: '/configuracoes', permissao: PERMISSOES.telaConfiguracoes },
+  { rota: '/monitoramento', permissao: PERMISSOES.monitoramento },
   { rota: '/fiscal', permissao: PERMISSOES.telaFiscal },
   // Acessos do Contábil: só o administrador do Contábil (a página confere também a tela).
   { rota: '/contabil/acessos', permissao: PERMISSOES.adminContabil },

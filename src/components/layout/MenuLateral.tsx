@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import {
+  Activity,
   Bell,
   BookOpen,
   Calculator,
@@ -40,6 +41,7 @@ import { MarcaMPC } from '@/components/MarcaMPC';
 import { Selo, cn } from '@/components/ui';
 import { criarClienteNavegador } from '@/lib/supabase/client';
 import { PERMISSOES, pode, rotuloArea, rotuloRole } from '@/lib/permissoes';
+import { encerrarAtividade } from '@/lib/rastreamento';
 import type { PerfilComPermissoes } from '@/types/banco';
 
 interface ItemMenu {
@@ -91,6 +93,7 @@ const ITENS: ItemMenu[] = [
   { rotulo: 'Usuários', href: '/usuarios', icone: Users, grupo: 'administracao', permissao: PERMISSOES.gerenciarUsuarios },
   { rotulo: 'Auditoria', href: '/auditoria', icone: ScrollText, grupo: 'administracao', permissao: PERMISSOES.telaAuditoria },
   { rotulo: 'Configurações', href: '/configuracoes', icone: Settings, grupo: 'administracao', permissao: PERMISSOES.telaConfiguracoes },
+  { rotulo: 'Monitoramento', href: '/monitoramento', icone: Activity, grupo: 'administracao', permissao: PERMISSOES.monitoramento, selo: 'Admin' },
 
   { rotulo: 'Fiscal', href: '/fiscal', icone: Calculator, grupo: 'areas', permissao: PERMISSOES.telaFiscal },
   { rotulo: 'Departamento Pessoal', href: '/departamento-pessoal', icone: Users, grupo: 'areas', permissao: PERMISSOES.telaDp },
@@ -320,6 +323,8 @@ function RodapeMenu({ perfil, recolhido }: { perfil: PerfilComPermissoes; recolh
   async function sair() {
     setSaindo(true);
     const supabase = criarClienteNavegador();
+    // Registra a saída antes de perder a sessão (nunca bloqueia o logout).
+    await encerrarAtividade(supabase);
     await supabase.auth.signOut();
     // Load completo garante que o servidor deixe de ver a sessão encerrada.
     window.location.assign('/login');

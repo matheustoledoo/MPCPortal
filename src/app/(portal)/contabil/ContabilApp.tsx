@@ -25,6 +25,7 @@ import {
   ExternalLink,
   Eye,
   EyeOff,
+  ListPlus,
   Lock,
   MessageSquare,
   Plus,
@@ -804,6 +805,10 @@ export function ContabilApp({
         podeLegalizacao={podeLegalizacao}
         aoFechar={() => setModalPendencias(false)}
         aoIncluir={(e) => setIncluir({ empresa: e })}
+        aoIncluirLote={() => {
+          void contarPendencias();
+          setPlanilhas({});
+        }}
         quantidade={qtdPendencias}
         aoContar={setQtdPendencias}
       />
@@ -1232,6 +1237,7 @@ function ModalPendencias({
   podeLegalizacao,
   aoFechar,
   aoIncluir,
+  aoIncluirLote,
   quantidade,
   aoContar,
 }: {
@@ -1240,11 +1246,21 @@ function ModalPendencias({
   podeLegalizacao: boolean;
   aoFechar: () => void;
   aoIncluir: (e: EmpresaParaIncluir) => void;
+  aoIncluirLote: () => void;
   quantidade: number;
   aoContar: (n: number) => void;
 }) {
+  const { avisar } = useAvisos();
+  const { confirmar } = useContabil();
   const [lista, setLista] = useState<PendenciaContabil[] | null>(null);
   const [busca, setBusca] = useState('');
+  const [emLote, setEmLote] = useState(false);
+  const [categoriaLote, setCategoriaLote] = useState<'ativa' | 'nao_fazemos'>('ativa');
+  const [responsavelLote, setResponsavelLote] = useState<string | null>(null);
+  const [responsaveis, setResponsaveis] = useState<string[]>([]);
+  const [progresso, setProgresso] = useState<{ feitas: number; total: number } | null>(null);
+  const [falhas, setFalhas] = useState<{ razao_social: string; erro: string }[]>([]);
+  const [recarga, setRecarga] = useState(0);
 
   useEffect(() => {
     if (!aberto) return;
@@ -1256,10 +1272,72 @@ function ModalPendencias({
         aoContar(l.length);
       });
     // recarrega quando a quantidade muda (após incluir)
-  }, [aberto, quantidade, aoContar]);
+  }, [aberto, quantidade, aoContar, recarga]);
+
+  useEffect(() => {
+    if (!aberto) {
+      setEmLote(false);
+      setFalhas([]);
+      return;
+    }
+    void criarClienteNavegador()
+      .rpc('contabil_responsaveis')
+      .then(({ data }) => setResponsaveis((data as string[] | null) ?? []));
+  }, [aberto]);
 
   const termo = normalizar(busca.trim());
   const visiveis = (lista ?? []).filter((p) => !termo || normalizar(p.razao_social).includes(termo) || (p.cnpj ?? '').includes(busca.replace(/\D/g, '') || '§'));
+
+  /** Inclui todas as empresas visíveis (respeita o filtro), 4 por vez. */
+  async function incluirTodas() {
+    const alvo = visiveis;
+    if (!alvo.length) return;
+    const meis = alvo.filter((p) => p.tributacao?.toUpperCase().includes('MEI')).length;
+    const ok = await confirmar({
+      titulo: `Incluir ${alvo.length} empresa(s) no Contábil?`,
+      mensagem: (
+        <>
+          <span className="block">
+            {termo ? `As ${alvo.length} empresa(s) do filtro “${busca.trim()}”` : `Todas as ${alvo.length} empresa(s) pendentes`} entram na matriz do Contábil
+            {categoriaLote === 'nao_fazemos' ? ' marcadas como “não fazemos a contabilidade”' : ' como ativas'}
+            {responsavelLote ? `, com ${responsavelLote} como responsável` : ', sem responsável definido'}.
+          </span>
+          {categoriaLote === 'ativa' && meis > 0 && <span className="mt-1 block">{meis} MEI(s) entram na situação MEI.</span>}
+          <span className="mt-2 block text-xs text-texto-suave">Os dados de cadastro (tributação, município, início) vêm da Legalização. Prioridade P4; código e porte ficam para completar na planilha.</span>
+        </>
+      ),
+      rotuloConfirmar: `Incluir ${alvo.length}`,
+    });
+    if (!ok) return;
+    const supabase = criarClienteNavegador();
+    const erros: { razao_social: string; erro: string }[] = [];
+    let feitas = 0;
+    setFalhas([]);
+    setProgresso({ feitas: 0, total: alvo.length });
+    for (let i = 0; i < alvo.length; i += 4) {
+      await Promise.all(
+        alvo.slice(i, i + 4).map(async (p) => {
+          const categoria = categoriaLote === 'nao_fazemos' ? 'nao_fazemos' : p.tributacao?.toUpperCase().includes('MEI') ? 'mei' : 'ativa';
+          const { error } = await supabase.rpc('contabil_incluir_empresa', {
+            p_dados: { responsavel: responsavelLote, categoria, dados: { prioridade: categoria === 'nao_fazemos' ? 'NÃO FAZER' : 'P4' } },
+            p_legalizacao: p.id,
+          });
+          if (error) erros.push({ razao_social: p.razao_social, erro: error.message });
+          feitas += 1;
+          setProgresso({ feitas, total: alvo.length });
+        }),
+      );
+    }
+    setProgresso(null);
+    setFalhas(erros);
+    setEmLote(false);
+    const incluidas = alvo.length - erros.length;
+    if (incluidas) avisar('sucesso', `${incluidas} empresa(s) incluída(s) no Contábil.`);
+    if (erros.length) avisar('alerta', `${erros.length} empresa(s) não foram incluídas — veja o motivo na lista.`);
+    setBusca('');
+    setRecarga((n) => n + 1);
+    aoIncluirLote();
+  }
 
   return (
     <Modal
@@ -1275,7 +1353,59 @@ function ModalPendencias({
         <EstadoVazio titulo="Nada pendente" descricao="Todas as empresas ativas da Legalização estão no Contábil." />
       ) : (
         <div className="space-y-3">
-          <Campo value={busca} onChange={(e) => setBusca(e.target.value)} placeholder="Filtrar por nome ou CNPJ" iconeInicial={<Search className="h-4 w-4" />} />
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="min-w-0 flex-1">
+              <Campo value={busca} onChange={(e) => setBusca(e.target.value)} placeholder="Filtrar por nome ou CNPJ" iconeInicial={<Search className="h-4 w-4" />} />
+            </div>
+            {podeIncluir && !progresso && (
+              <Botao variante={emLote ? 'secundario' : 'primario'} onClick={() => setEmLote((v) => !v)} disabled={!visiveis.length}>
+                <ListPlus className="h-4 w-4" /> {termo ? `Incluir as ${visiveis.length} filtradas` : `Incluir todas (${visiveis.length})`}
+              </Botao>
+            )}
+          </div>
+          {emLote && !progresso && (
+            <div className="space-y-3 rounded-lg border border-marca-200 bg-marca-50/50 p-3">
+              <p className="text-sm text-texto">
+                Incluir <strong>{visiveis.length}</strong> empresa(s) de uma vez{termo ? ' (só as do filtro)' : ''}. Escolha como elas entram:
+              </p>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <Selecao rotulo="Situação" value={categoriaLote} onChange={(e) => setCategoriaLote(e.target.value as 'ativa' | 'nao_fazemos')}>
+                  <option value="ativa">Ativa (MEI entra como MEI)</option>
+                  <option value="nao_fazemos">Não fazemos a contabilidade</option>
+                </Selecao>
+                <Selecao rotulo="Responsável" value={responsavelLote ?? ''} onChange={(e) => setResponsavelLote(e.target.value || null)}>
+                  <option value="">Sem responsável por enquanto</option>
+                  {responsaveis.map((r) => (
+                    <option key={r} value={r}>{r}</option>
+                  ))}
+                </Selecao>
+              </div>
+              <div className="flex justify-end gap-2">
+                <Botao variante="secundario" tamanho="sm" onClick={() => setEmLote(false)}>Cancelar</Botao>
+                <Botao tamanho="sm" onClick={() => void incluirTodas()}>
+                  <Plus className="h-4 w-4" /> Incluir {visiveis.length}
+                </Botao>
+              </div>
+            </div>
+          )}
+          {progresso && (
+            <div className="rounded-lg border border-borda bg-superficie p-3">
+              <p className="mb-2 text-sm text-texto">Incluindo {progresso.feitas} de {progresso.total}…</p>
+              <div className="h-2 overflow-hidden rounded-full bg-slate-200">
+                <div className="h-full rounded-full bg-marca-600 transition-all" style={{ width: `${(progresso.feitas / progresso.total) * 100}%` }} />
+              </div>
+            </div>
+          )}
+          {falhas.length > 0 && (
+            <div className="rounded-lg border border-amber-200 bg-alerta-suave p-3 text-xs text-texto">
+              <p className="mb-1 font-semibold">Não incluídas ({falhas.length}):</p>
+              <ul className="max-h-32 space-y-0.5 overflow-y-auto">
+                {falhas.map((f) => (
+                  <li key={f.razao_social}>• {f.razao_social} — {f.erro}</li>
+                ))}
+              </ul>
+            </div>
+          )}
           <ul className="max-h-[55vh] divide-y divide-borda overflow-y-auto rounded-lg border border-borda">
             {visiveis.map((p) => (
               <li key={p.id} className="flex items-center gap-3 px-3 py-2.5">

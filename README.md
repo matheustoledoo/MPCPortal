@@ -41,6 +41,7 @@ Módulos prontos: Legalização e Contábil. A arquitetura já está preparada p
 - [Notificações](#notificações)
 - [Atribuições](#atribuições-quem-faz-o-quê-e-até-quando)
 - [Módulos novos (nov/2026)](#módulos-novos-nov2026)
+- [Monitoramento (só administrador)](#monitoramento-só-administrador)
 - [Testes](#testes)
 - [Importação das planilhas](#importação-das-planilhas)
 - [Usuários e acessos](#usuários-e-acessos)
@@ -630,12 +631,58 @@ npm run import:contabil -- estrutura
 CONTABIL_EMAIL=... CONTABIL_SENHA=... npm run import:contabil -- enviar data/planilhas/CHECK_LIST_MATRIZ_2026.xlsx
 ```
 
+### Incluir todas as pendências
+
+No aviso "Empresas da Legalização sem cadastro no Contábil", o botão **Incluir todas** cadastra de
+uma vez as empresas da lista (respeitando a busca digitada), com a situação e o responsável
+escolhidos. Pede confirmação, mostra o progresso e lista as que falharam — usa a mesma RPC do
+botão Incluir de cada linha (`contabil_incluir_empresa`).
+
+---
+
+## Monitoramento (só administrador)
+
+Tela `/monitoramento` (grupo Administração do menu, selo "Admin") — migration 0038. Mostra quem
+está usando o portal, por quanto tempo, onde e o que fez, **por time e por pessoa**.
+
+| Aba | O que mostra |
+| --- | --- |
+| Visão geral | quem está no portal agora (tela, aparelho, há quanto tempo), KPIs do período, cartões por time, uso por dia e por hora, mapa de calor dia × hora, telas mais usadas, ranking de pessoas (ordenável), o que foi alterado por módulo e os alertas recentes |
+| Times e pessoas | cada time (Legalização, Contábil, Fiscal, DP, Administração…) com os totais e, dentro dele, um cartão por pessoa: status ao vivo, faixa do dia em blocos de 15 min, tempo ativo, média/dia, uso real, chegada e saída, telas onde passou mais tempo |
+| Registros | linha do tempo de tudo: logins, saídas, telas abertas, cliques, criações/edições/exclusões (com o antes × depois da auditoria), exportações, acessos a dado confidencial, erros de tela e senhas erradas. Busca, filtro por time/pessoa/tipo, "carregar mais" e exportação para Excel |
+| Segurança | alertas (senha errada, uso fora do expediente, aparelho ou IP novo, IPs simultâneos, muitas exclusões, exportações, dado confidencial, erros de tela), horário de expediente editável e "como o monitoramento funciona" |
+
+Clicar numa pessoa abre `/monitoramento/pessoa/[id]`: 8 indicadores, contadores (telas, cliques,
+criou, editou, excluiu, exportou…), uso dia a dia (clique num dia), **linha do tempo minuto a
+minuto** do dia (ativo/ocioso/segundo plano, sessões, telas e acessos, passe o mouse), sessões do
+dia (aparelho, IP, como terminou), "tudo o que fez neste dia", mapa de calor, telas, aparelhos e
+IPs, alertas e exportação para Excel. O período (Hoje, Ontem, 7 dias, 30 dias, mês…) fica na URL.
+
+**Como mede.** `RastreadorAtividade` (no layout do portal) abre uma sessão por aba
+(`atividade_iniciar`) e a cada 30 s manda um pulso (`atividade_pulso`) com o estado do minuto:
+**ativo** (mexeu mouse/teclado/rolagem nos últimos 2 min com a aba visível), **ocioso** (aba visível
+sem interação) ou **segundo plano** (aba escondida). Junto vão as telas abertas e os cliques em
+botões, links e abas. Sair encerra a sessão (`atividade_encerrar`); aba fechada sem sinal é
+encerrada por inatividade.
+
+**O que não é gravado:** nada do que se digita (campos, buscas, mensagens, senhas), nem conteúdo
+do chat (a tela de Mensagens tem `data-sem-rastreio`), nem o valor das células. De um clique fica só
+o rótulo do botão (e-mails e números longos mascarados; dentro de tabelas só "Item de tabela").
+Parâmetros de busca são tirados do endereço das telas.
+
+**Desde quando:** tempo de uso a partir de 17/12/2026 (quando o rastreador entrou); logins desde
+10/11/2026 (sessões do Supabase Auth); alterações de dados desde 01/10/2026 (`audit_logs`).
+
+**Quem vê:** só o administrador geral (`is_admin()`), conferido na página e no banco. A permissão
+`admin.monitoramento` não está no catálogo — não pode ser concedida a ninguém pela tela de
+Usuários. Detalhes e LGPD em [`docs/SEGURANCA.md`](docs/SEGURANCA.md#10-monitoramento-de-atividade-migration-0038).
+
 ---
 
 ## Testes
 
 ```bash
-npm test          # calculadoras, ganho de capital, prazos e painel do Contábil: 53 casos com valores conhecidos
+npm test          # calculadoras, ganho de capital, prazos, painel do Contábil e monitoramento: 73 casos com valores conhecidos
 npm run typecheck
 npm run lint
 npm run build
