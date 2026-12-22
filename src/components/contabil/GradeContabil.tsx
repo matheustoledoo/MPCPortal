@@ -20,7 +20,8 @@ import {
 import { ehFormula } from '@/lib/contabil-formulas';
 
 const ALTURA_LINHA = 34;
-const LARGURA_MARCA = 34;
+const LARGURA_MARCA_SIMPLES = 34;
+const LARGURA_MARCA_SELECAO = 58;
 
 export interface FiltrosColuna {
   [chave: string]: string[];
@@ -46,6 +47,9 @@ export function GradeContabil({
   aoAbrirLinha,
   aoRevelar,
   linhaEmDestaque,
+  selecao,
+  aoSelecionar,
+  aoSelecionarTodas,
 }: {
   colunas: ColunaContabil[];
   linhas: LinhaContabil[];
@@ -57,7 +61,12 @@ export function GradeContabil({
   aoAbrirLinha: (linha: LinhaContabil) => void;
   aoRevelar: (linha: LinhaContabil, coluna: ColunaContabil) => Promise<string | null>;
   linhaEmDestaque?: string | null;
+  /** Linhas marcadas para o "Preencher em lote" (sem isso, não há caixas de seleção). */
+  selecao?: Set<string>;
+  aoSelecionar?: (linha: LinhaContabil, intervalo: boolean) => void;
+  aoSelecionarTodas?: (marcar: boolean) => void;
 }) {
+  const LARGURA_MARCA = aoSelecionar ? LARGURA_MARCA_SELECAO : LARGURA_MARCA_SIMPLES;
   const rolagem = useRef<HTMLDivElement>(null);
   const barraTopo = useRef<HTMLDivElement>(null);
   const sincronizando = useRef(false);
@@ -101,7 +110,7 @@ export function GradeContabil({
       x += c.largura;
     }
     return mapa;
-  }, [colunas]);
+  }, [colunas, LARGURA_MARCA]);
 
   const grupos = useMemo(() => {
     const lista: { nome: string | null; largura: number }[] = [];
@@ -125,7 +134,7 @@ export function GradeContabil({
       x += c.largura;
     }
     return lista;
-  }, [colunas]);
+  }, [colunas, LARGURA_MARCA]);
 
   function rolarPara(x: number) {
     const el = rolagem.current;
@@ -229,7 +238,16 @@ export function GradeContabil({
             </div>
           )}
           <div className="flex h-[38px] border-b-2 border-borda-forte" role="row">
-            <div style={{ width: LARGURA_MARCA }} className="sticky left-0 z-10 shrink-0 border-r border-borda bg-slate-50" />
+            <div style={{ width: LARGURA_MARCA }} className="sticky left-0 z-10 flex shrink-0 items-center border-r border-borda bg-slate-50 pl-2">
+              {aoSelecionarTodas && (
+                <CaixaSelecao
+                  marcada={linhas.length > 0 && !!selecao && linhas.every((l) => selecao.has(l.id))}
+                  parcial={!!selecao && selecao.size > 0 && !linhas.every((l) => selecao.has(l.id)) && linhas.some((l) => selecao.has(l.id))}
+                  aoMudar={(v) => aoSelecionarTodas(v)}
+                  rotulo={linhas.length > 0 && !!selecao && linhas.every((l) => selecao.has(l.id)) ? 'Desmarcar todas as linhas da tela' : 'Marcar todas as linhas da tela'}
+                />
+              )}
+            </div>
             {colunas.map((c) => {
               const ativo = ordenacao?.chave === c.chave;
               const filtrada = (filtros[c.chave]?.length ?? 0) > 0;
@@ -278,6 +296,9 @@ export function GradeContabil({
             esquerdas={esquerdas}
             largura={larguraTotal}
             destaque={linhaEmDestaque === l.empresa_id || linhaEmDestaque === l.id}
+            larguraMarca={LARGURA_MARCA}
+            selecionada={!!selecao?.has(l.id)}
+            aoSelecionar={aoSelecionar}
             aoSalvar={aoSalvar}
             aoAbrir={aoAbrirLinha}
             aoRevelar={aoRevelar}
@@ -308,6 +329,9 @@ const LinhaGrade = memo(function LinhaGrade({
   esquerdas,
   largura,
   destaque,
+  larguraMarca,
+  selecionada,
+  aoSelecionar,
   aoSalvar,
   aoAbrir,
   aoRevelar,
@@ -319,28 +343,42 @@ const LinhaGrade = memo(function LinhaGrade({
   esquerdas: Record<string, number>;
   largura: number;
   destaque: boolean;
+  larguraMarca: number;
+  selecionada: boolean;
+  aoSelecionar?: (linha: LinhaContabil, intervalo: boolean) => void;
   aoSalvar: (linha: LinhaContabil, coluna: ColunaContabil, valor: ValorCelula) => Promise<unknown>;
   aoAbrir: (linha: LinhaContabil) => void;
   aoRevelar: (linha: LinhaContabil, coluna: ColunaContabil) => Promise<string | null>;
 }) {
   const cat = categoriaDe(linha.categoria);
-  const fundo = linha.categoria && linha.categoria !== 'ativa' ? cat.fundo : indice % 2 ? '#fbfbfc' : '#ffffff';
+  const fundo = selecionada ? '#fdf2f4' : linha.categoria && linha.categoria !== 'ativa' ? cat.fundo : indice % 2 ? '#fbfbfc' : '#ffffff';
+  const abrir = (
+    <button
+      onClick={() => aoAbrir(linha)}
+      style={aoSelecionar ? undefined : { width: larguraMarca, background: fundo }}
+      className={cn('flex shrink-0 items-center justify-center hover:bg-marca-50', aoSelecionar ? 'h-full flex-1' : 'sticky left-0 z-[5] border-r border-borda')}
+      title={`${cat.rotulo}${linha.legalizacao?.situacao === 'inativa' ? ' · inativa na Legalização' : ''} — abrir ficha`}
+      aria-label="Abrir ficha da linha"
+    >
+      <span className="h-4 w-1.5 rounded-full" style={{ background: linha.cor ?? cat.cor }} />
+    </button>
+  );
   return (
     <div
       role="row"
       aria-rowindex={indice + 1}
+      aria-selected={aoSelecionar ? selecionada : undefined}
       className={cn('absolute left-0 flex border-b border-slate-100 text-xs', destaque && 'outline outline-2 -outline-offset-2 outline-marca-400')}
       style={{ top: topo, height: ALTURA_LINHA, width: largura, background: fundo }}
     >
-      <button
-        onClick={() => aoAbrir(linha)}
-        style={{ width: LARGURA_MARCA, background: fundo }}
-        className="sticky left-0 z-[5] flex shrink-0 items-center justify-center border-r border-borda hover:bg-marca-50"
-        title={`${cat.rotulo}${linha.legalizacao?.situacao === 'inativa' ? ' · inativa na Legalização' : ''} — abrir ficha`}
-        aria-label="Abrir ficha da linha"
-      >
-        <span className="h-4 w-1.5 rounded-full" style={{ background: linha.cor ?? cat.cor }} />
-      </button>
+      {aoSelecionar ? (
+        <div style={{ width: larguraMarca, background: fundo }} className="sticky left-0 z-[5] flex shrink-0 items-center border-r border-borda pl-2">
+          <CaixaSelecao marcada={selecionada} aoMudar={(_, shift) => aoSelecionar(linha, shift)} rotulo={selecionada ? 'Desmarcar a linha' : 'Marcar a linha (Shift marca o intervalo)'} />
+          {abrir}
+        </div>
+      ) : (
+        abrir
+      )}
       {colunas.map((c) => (
         <Celula
           key={c.chave}
@@ -454,6 +492,38 @@ function Celula({
       {conteudo}
       {nota && <span className="absolute right-0 top-0 h-0 w-0 border-l-[7px] border-t-[7px] border-l-transparent border-t-alerta" aria-label="Tem nota" />}
     </div>
+  );
+}
+
+/** Caixa de seleção da linha (Shift + clique marca o intervalo desde a última). */
+function CaixaSelecao({
+  marcada,
+  parcial = false,
+  aoMudar,
+  rotulo,
+}: {
+  marcada: boolean;
+  parcial?: boolean;
+  aoMudar: (marcar: boolean, shift: boolean) => void;
+  rotulo: string;
+}) {
+  return (
+    <input
+      type="checkbox"
+      checked={marcada}
+      ref={(el) => {
+        if (el) el.indeterminate = parcial;
+      }}
+      onClick={(e) => {
+        e.stopPropagation();
+        aoMudar(!marcada, e.shiftKey);
+      }}
+      onChange={() => undefined}
+      className="h-3.5 w-3.5 shrink-0 cursor-pointer accent-marca-700"
+      aria-label={rotulo}
+      title={rotulo}
+      data-sem-rastreio
+    />
   );
 }
 

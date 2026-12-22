@@ -3,7 +3,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { useRouter } from 'next/navigation';
-import { ArrowLeft, CalendarDays, Camera, Heart, MessageSquareReply, Newspaper, Pencil, Image as ImageIcon } from 'lucide-react';
+import { ArrowLeft, Cake, CalendarDays, Camera, Heart, MessageCircle, MessageSquareReply, Newspaper, Pencil, Phone, PhoneForwarded, Image as ImageIcon } from 'lucide-react';
+import Link from 'next/link';
 
 import { BotaoSeguir, SininhoPerfil } from '@/components/forum/BotaoSeguir';
 import { LateralForum } from '@/components/forum/LateralForum';
@@ -11,7 +12,9 @@ import { ListaPosts, type ModoLista } from '@/components/forum/ListaPosts';
 import { Avatar, ProvedorForum, useForum, type EuNoForum } from '@/components/forum/comum';
 import { AreaTexto, Botao, Campo, Modal, Selo, cn, useAvisos } from '@/components/ui';
 import { CORES_CAPA, corDaPessoa, enviarImagem } from '@/lib/forum';
+import { formatarTelefone } from '@/lib/normalizacao';
 import { rotuloArea } from '@/lib/permissoes';
+import { rotuloAniversario } from '@/lib/perfil';
 import type { PerfilForum } from '@/types/banco';
 
 const ABAS: { valor: ModoLista; rotulo: string; icone: typeof Newspaper }[] = [
@@ -43,11 +46,17 @@ function Perfil({ usuarioId }: { usuarioId: string }) {
   const [carregado, setCarregado] = useState(false);
   const [aba, setAba] = useState<ModoLista>('perfil');
   const [editando, setEditando] = useState(false);
+  const [contatos, setContatos] = useState<{ telefone: string | null; whatsapp: string | null; ramal: string | null; aniversario: string | null } | null>(null);
 
   const carregar = useCallback(async () => {
-    const { data } = await supabase.rpc('forum_perfil', { p_usuario: usuarioId });
+    const [{ data }, contato] = await Promise.all([
+      supabase.rpc('forum_perfil', { p_usuario: usuarioId }),
+      // Contatos do Meu perfil (a equipe ativa já lê os perfis — política de 0010).
+      supabase.from('profiles').select('telefone, whatsapp, ramal, aniversario').eq('id', usuarioId).maybeSingle(),
+    ]);
     const p = data as PerfilForum | null;
     setPerfil(p);
+    setContatos(contato.data ?? null);
     if (p?.avatar_path) void carregarUrls([p.avatar_path]);
     setCarregado(true);
   }, [supabase, usuarioId, carregarUrls]);
@@ -124,6 +133,39 @@ function Perfil({ usuarioId }: { usuarioId: string }) {
               No portal desde {new Date(perfil.desde).toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' })}
             </span>
           </p>
+          {contatos && (contatos.telefone || contatos.whatsapp || contatos.ramal || contatos.aniversario) && (
+            <p className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-texto-suave">
+              {contatos.telefone && (
+                <a href={`tel:+55${contatos.telefone}`} className="inline-flex items-center gap-1 hover:text-texto hover:underline">
+                  <Phone className="h-4 w-4" /> {formatarTelefone(contatos.telefone)}
+                </a>
+              )}
+              {contatos.whatsapp && (
+                <a href={`https://wa.me/55${contatos.whatsapp}`} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 hover:text-texto hover:underline">
+                  <MessageCircle className="h-4 w-4" /> WhatsApp {formatarTelefone(contatos.whatsapp)}
+                </a>
+              )}
+              {contatos.ramal && (
+                <span className="inline-flex items-center gap-1">
+                  <PhoneForwarded className="h-4 w-4" /> ramal {contatos.ramal}
+                </span>
+              )}
+              {rotuloAniversario(contatos.aniversario) && (
+                <span className="inline-flex items-center gap-1">
+                  <Cake className="h-4 w-4" /> {rotuloAniversario(contatos.aniversario)}
+                </span>
+              )}
+            </p>
+          )}
+          {sou && (
+            <p className="text-xs text-texto-fraco">
+              Foto, telefone, WhatsApp, ramal e aniversário também ficam em{' '}
+              <Link href="/perfil" className="font-medium text-marca-700 hover:underline">
+                Meu perfil
+              </Link>
+              .
+            </p>
+          )}
           <p className="flex flex-wrap gap-4 text-sm">
             <span>
               <strong className="text-texto">{perfil.seguindo}</strong> <span className="text-texto-suave">seguindo</span>

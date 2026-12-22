@@ -1,7 +1,7 @@
 -- =====================================================================
 -- PortalMPC — migrations pendentes, prontas para o SQL Editor
--- Gerado em 2026-12-17T19:23:03.285Z
--- Inclui: 0001_core_perfis_e_permissoes.sql, 0002_legalizacao_empresas.sql, 0003_dados_administrativos.sql, 0004_auditoria_e_importacao.sql, 0005_tabelas_referencia.sql, 0006_rls_politicas.sql, 0007_rpc_estatisticas.sql, 0008_restringir_execucao_de_funcoes.sql, 0009_corrigir_tokens_nulos_auth_users.sql, 0010_permissoes_modulares.sql, 0011_atribuicoes.sql, 0012_colunas_por_usuario.sql, 0013_permitir_manutencao_sem_sessao.sql, 0014_revogar_gatilhos_novos.sql, 0015_controle_geral_processos.sql, 0016_planilha_personalizavel.sql, 0017_calendario_e_integracao.sql, 0018_notificacoes.sql, 0019_forum_da_meta.sql, 0020_referencias_brasil.sql, 0021_forum_tempo_real.sql, 0022_integracao_ficha_e_tempo_real.sql, 0023_designacao_somente_futuro.sql, 0024_permissoes_colunas_e_opcoes.sql, 0025_agenda_central.sql, 0026_empresas_situacao_e_movimentacoes.sql, 0027_tarefas.sql, 0028_prospeccao.sql, 0029_chat.sql, 0030_conhecimento.sql, 0031_ferramentas_e_arquivos.sql, 0032_chat_participante_protegido.sql, 0033_contabil.sql, 0034_contabil_estrutura.sql, 0035_ganho_capital.sql, 0036_contabil_modulo.sql, 0037_contabil_periodos.sql, 0038_monitoramento.sql
+-- Gerado em 2026-12-22T17:46:52.354Z
+-- Inclui: 0001_core_perfis_e_permissoes.sql, 0002_legalizacao_empresas.sql, 0003_dados_administrativos.sql, 0004_auditoria_e_importacao.sql, 0005_tabelas_referencia.sql, 0006_rls_politicas.sql, 0007_rpc_estatisticas.sql, 0008_restringir_execucao_de_funcoes.sql, 0009_corrigir_tokens_nulos_auth_users.sql, 0010_permissoes_modulares.sql, 0011_atribuicoes.sql, 0012_colunas_por_usuario.sql, 0013_permitir_manutencao_sem_sessao.sql, 0014_revogar_gatilhos_novos.sql, 0015_controle_geral_processos.sql, 0016_planilha_personalizavel.sql, 0017_calendario_e_integracao.sql, 0018_notificacoes.sql, 0019_forum_da_meta.sql, 0020_referencias_brasil.sql, 0021_forum_tempo_real.sql, 0022_integracao_ficha_e_tempo_real.sql, 0023_designacao_somente_futuro.sql, 0024_permissoes_colunas_e_opcoes.sql, 0025_agenda_central.sql, 0026_empresas_situacao_e_movimentacoes.sql, 0027_tarefas.sql, 0028_prospeccao.sql, 0029_chat.sql, 0030_conhecimento.sql, 0031_ferramentas_e_arquivos.sql, 0032_chat_participante_protegido.sql, 0033_contabil.sql, 0034_contabil_estrutura.sql, 0035_ganho_capital.sql, 0036_contabil_modulo.sql, 0037_contabil_periodos.sql, 0038_monitoramento.sql, 0039_contabil_lote.sql, 0040_perfil.sql, 0041_legislacao.sql, 0042_legislacao_busca.sql
 --
 -- Cole tudo de uma vez no SQL Editor do Supabase e execute.
 -- É seguro rodar mais de uma vez.
@@ -13375,6 +13375,720 @@ select s.user_id, 'login', host(s.ip), jsonb_strip_nulls(jsonb_build_object('his
   join public.profiles p on p.id = s.user_id
  where not exists (select 1 from public.atividade_eventos e
                     where e.usuario_id = s.user_id and e.tipo = 'login' and e.criado_em = s.created_at);
+
+
+-- ---------------------------------------------------------------------
+-- 0039_contabil_lote.sql
+-- ---------------------------------------------------------------------
+
+-- =====================================================================
+-- PortalMPC — 0039 — Contábil: preencher em lote
+-- ---------------------------------------------------------------------
+-- O mesmo valor ("OK", "ENCERRADO", "N/A", um texto qualquer…) em várias
+-- empresas e várias colunas de uma vez, num mês. A tela chama uma vez
+-- por mês do intervalo escolhido (jan a out = 10 chamadas), então cada
+-- chamada é curta e o progresso aparece mês a mês.
+--
+-- Mesmas regras de contabil_salvar (0037): aba e coluna visíveis, coluna
+-- editável para a pessoa, empresas dentro do acesso dela, mês travado
+-- recusa as colunas por período, senha nunca entra em lote. As gravações
+-- passam pela auditoria (gatilhos de contabil_valores/empresas/linhas).
+-- Nada é apagado, a não ser que a pessoa escolha "deixar em branco".
+-- Pode rodar mais de uma vez.
+-- =====================================================================
+
+/** Valor atual de uma célula (para "só preencher as vazias"). */
+create or replace function public.contabil_valor_atual(p_aba public.contabil_abas, p_id uuid, p_coluna public.contabil_colunas, p_competencia text)
+returns jsonb
+language plpgsql stable security definer set search_path = ''
+as $$
+declare
+  v_periodo text := case when p_coluna.escopo in ('mensal', 'trimestral', 'anual') then public.contabil_periodo(p_coluna.escopo, p_competencia) end;
+  v_emp uuid;
+  v jsonb;
+begin
+  if p_aba.tipo = 'matriz' then
+    v_emp := p_id;
+  else
+    select coalesce(li.contabil_empresa_id, p_id) into v_emp from public.contabil_linhas li where li.id = p_id and li.aba_id = p_aba.id;
+    v_emp := coalesce(v_emp, p_id);
+  end if;
+  if v_periodo is not null and p_aba.tipo in ('matriz', 'empresas') then
+    select public.contabil_v(dados -> p_coluna.chave) into v from public.contabil_valores
+     where aba_id = p_aba.id and contabil_empresa_id = v_emp and periodo = v_periodo;
+  elsif p_aba.tipo = 'matriz' then
+    if p_coluna.campo_empresa is not null then
+      execute format('select to_jsonb(%I) from public.contabil_empresas where id = $1', p_coluna.campo_empresa) into v using p_id;
+    else
+      select public.contabil_v(dados -> p_coluna.chave) into v from public.contabil_empresas where id = p_id;
+    end if;
+  else
+    select public.contabil_v(dados -> p_coluna.chave) into v from public.contabil_linhas
+     where aba_id = p_aba.id and (id = p_id or contabil_empresa_id = p_id) limit 1;
+  end if;
+  return case when v is null or jsonb_typeof(v) = 'null' or nullif(btrim(v #>> '{}'), '') is null then null else v end;
+end;
+$$;
+revoke all on function public.contabil_valor_atual(public.contabil_abas, uuid, public.contabil_colunas, text) from public, anon, authenticated;
+
+/**
+ * Preenche várias empresas (p_ids: ids das linhas da tela) e várias colunas
+ * (p_valores: {coluna: valor}; null = deixar em branco) no mês p_competencia.
+ * Colunas por período gravam no mês/trimestre/ano daquele mês; colunas fixas
+ * (cadastro) gravam no cadastro — a tela manda essas só uma vez.
+ * Devolve {alteradas, iguais, mantidas, sem_acesso, formulas, erros[]}:
+ *   alteradas  = células que mudaram;
+ *   iguais     = já tinham exatamente esse valor;
+ *   mantidas   = já tinham outro valor e "só vazias" estava ligado;
+ *   sem_acesso = linhas fora do acesso da pessoa (não gravadas);
+ *   formulas   = alguma linha atingida tem fórmula (a tela recalcula).
+ */
+create or replace function public.contabil_preencher(
+  p_aba text,
+  p_competencia text,
+  p_ids uuid[],
+  p_valores jsonb,
+  p_somente_vazias boolean default false
+)
+returns jsonb
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  v_acesso jsonb := public.contabil_acesso_efetivo();
+  v_aba public.contabil_abas;
+  c public.contabil_colunas;
+  k record;
+  v_valor jsonb;
+  v_periodo text;
+  v_emps uuid[] := '{}';
+  v_linhas uuid[] := '{}';
+  v_alteradas int := 0;
+  v_iguais int := 0;
+  v_mantidas int := 0;
+  v_sem_acesso int := 0;
+  v_n int;
+  v_m int;
+  v_atual jsonb;
+  v_formulas boolean := false;
+  v_erros jsonb := '[]'::jsonb;
+  v_id uuid;
+begin
+  perform public.contabil_competencia_ok(p_competencia);
+  if p_ids is null or cardinality(p_ids) = 0 then
+    return jsonb_build_object('alteradas', 0, 'iguais', 0, 'mantidas', 0, 'sem_acesso', 0, 'formulas', false, 'erros', '[]'::jsonb);
+  end if;
+  if cardinality(p_ids) > 3000 then
+    raise exception 'Lote grande demais (até 3.000 linhas por vez).' using errcode = '22023';
+  end if;
+  if jsonb_typeof(p_valores) <> 'object' or (select count(*) from jsonb_object_keys(p_valores)) not between 1 and 60 then
+    raise exception 'Escolha de 1 a 60 colunas.' using errcode = '22023';
+  end if;
+
+  select * into v_aba from public.contabil_abas where id = p_aba;
+  if not found or not public.contabil_aba_visivel(v_aba, v_acesso) or v_aba.tipo not in ('matriz', 'empresas', 'lista') then
+    raise exception 'Aba não encontrada ou sem acesso.' using errcode = '42501';
+  end if;
+  if not coalesce((v_acesso ->> 'pode_editar')::boolean, false) then
+    raise exception 'Você não pode alterar esta planilha.' using errcode = '42501';
+  end if;
+
+  -- Linhas da tela → empresas (colunas por período) e linhas (cadastro), só as do acesso da pessoa.
+  if v_aba.tipo in ('matriz', 'empresas') then
+    select coalesce(array_agg(distinct e.id), '{}') into v_emps
+      from unnest(p_ids) x
+      left join public.contabil_linhas li on li.id = x and li.aba_id = p_aba
+      join public.contabil_empresas e on e.id = coalesce(li.contabil_empresa_id, x)
+     where public.contabil_empresa_visivel(e.responsavel, e.id, v_acesso);
+    select coalesce(array_agg(distinct x), '{}') into v_linhas
+      from unnest(p_ids) x
+      left join public.contabil_linhas li on li.id = x and li.aba_id = p_aba
+      join public.contabil_empresas e on e.id = coalesce(li.contabil_empresa_id, x)
+     where public.contabil_empresa_visivel(e.responsavel, e.id, v_acesso);
+  else
+    select coalesce(array_agg(distinct li.id), '{}') into v_linhas
+      from unnest(p_ids) x
+      join public.contabil_linhas li on li.id = x and li.aba_id = p_aba
+      left join public.contabil_empresas e on e.id = li.contabil_empresa_id
+     where case when li.contabil_empresa_id is not null then public.contabil_empresa_visivel(e.responsavel, e.id, v_acesso)
+                else coalesce((v_acesso ->> 'admin')::boolean, false) or v_acesso ->> 'linhas_modo' = 'todas' end;
+  end if;
+  v_sem_acesso := (select count(distinct x) from unnest(p_ids) x) - cardinality(v_linhas);
+
+  for k in select * from jsonb_each(p_valores) loop
+    select * into c from public.contabil_colunas_visiveis(p_aba, v_acesso) x where x.chave = k.key;
+    if not found then
+      v_erros := v_erros || jsonb_build_object('coluna', k.key, 'erro', 'Coluna não encontrada ou oculta para você.');
+      continue;
+    end if;
+    if coalesce((v_acesso -> 'colunas_leitura' -> p_aba) ? c.chave, false) or c.tipo in ('soma', 'prazo', 'referencia', 'acumulado') then
+      v_erros := v_erros || jsonb_build_object('coluna', c.rotulo, 'erro', 'Coluna só para leitura.');
+      continue;
+    end if;
+    if c.tipo = 'segredo' then
+      v_erros := v_erros || jsonb_build_object('coluna', c.rotulo, 'erro', 'Senhas não entram no preenchimento em lote.');
+      continue;
+    end if;
+    v_valor := case when k.value is null or jsonb_typeof(k.value) = 'null' or nullif(btrim(k.value #>> '{}'), '') is null then null else k.value end;
+    if v_valor is not null and jsonb_typeof(v_valor) not in ('string', 'number') then
+      v_erros := v_erros || jsonb_build_object('coluna', c.rotulo, 'erro', 'Valor inválido (fórmulas não entram no lote).');
+      continue;
+    end if;
+    if length(coalesce(v_valor #>> '{}', '')) > 5000 then
+      v_erros := v_erros || jsonb_build_object('coluna', c.rotulo, 'erro', 'Texto muito longo (máximo de 5.000 caracteres).');
+      continue;
+    end if;
+
+    if c.escopo in ('mensal', 'trimestral', 'anual') and v_aba.tipo in ('matriz', 'empresas') then
+      -- Coluna por período: tudo de uma vez em contabil_valores.
+      if public.contabil_mes_travado(p_competencia) then
+        v_erros := v_erros || jsonb_build_object('coluna', c.rotulo, 'erro',
+          format('O mês %s/%s está travado: peça ao administrador do Contábil para destravar.', substr(p_competencia, 6, 2), left(p_competencia, 4)));
+        continue;
+      end if;
+      v_periodo := public.contabil_periodo(c.escopo, p_competencia);
+
+      select count(*) filter (where atual is not distinct from v_valor or (v_valor is null and atual is null)),
+             count(*) filter (where p_somente_vazias and atual is not null and atual is distinct from v_valor)
+        into v_m, v_n
+        from (
+          select case when nullif(btrim(coalesce(public.contabil_v(v.dados -> c.chave) #>> '{}', '')), '') is null then null
+                      else public.contabil_v(v.dados -> c.chave) end as atual
+            from unnest(v_emps) e
+            left join public.contabil_valores v on v.aba_id = p_aba and v.contabil_empresa_id = e and v.periodo = v_periodo
+        ) s;
+      v_mantidas := v_mantidas + coalesce(v_n, 0);
+      v_iguais := v_iguais + coalesce(v_m, 0);
+
+      if v_valor is null then
+        if not p_somente_vazias then
+          update public.contabil_valores v set dados = v.dados - c.chave
+           where v.aba_id = p_aba and v.periodo = v_periodo and v.contabil_empresa_id = any(v_emps) and v.dados ? c.chave;
+          get diagnostics v_n = row_count;
+          v_alteradas := v_alteradas + v_n;
+        end if;
+      else
+        insert into public.contabil_valores as v (aba_id, contabil_empresa_id, periodo, dados)
+        select p_aba, e, v_periodo, jsonb_build_object(c.chave, v_valor) from unnest(v_emps) e
+        on conflict (aba_id, contabil_empresa_id, periodo) do update
+          set dados = jsonb_set(v.dados, array[c.chave], v_valor)
+          where v.dados -> c.chave is distinct from v_valor
+            and (not p_somente_vazias or nullif(btrim(coalesce(public.contabil_v(v.dados -> c.chave) #>> '{}', '')), '') is null);
+        get diagnostics v_n = row_count;
+        v_alteradas := v_alteradas + v_n;
+      end if;
+
+      if not v_formulas then
+        v_formulas := exists (
+          select 1 from public.contabil_valores v, jsonb_each(v.dados) d
+           where v.aba_id = p_aba and v.periodo = v_periodo and v.contabil_empresa_id = any(v_emps)
+             and jsonb_typeof(d.value) = 'object' and d.value ? 'f');
+      end if;
+    else
+      -- Coluna fixa (cadastro) ou aba de lista: célula a célula, pelas regras de contabil_salvar.
+      foreach v_id in array v_linhas loop
+        v_atual := public.contabil_valor_atual(v_aba, v_id, c, p_competencia);
+        if v_atual is not distinct from v_valor or (v_atual is not null and v_valor is not null and v_atual #>> '{}' = v_valor #>> '{}') then
+          v_iguais := v_iguais + 1;
+          continue;
+        end if;
+        if p_somente_vazias and v_atual is not null then
+          v_mantidas := v_mantidas + 1;
+          continue;
+        end if;
+        begin
+          perform public.contabil_salvar(p_aba, case when v_aba.tipo = 'matriz' then 'empresa' else 'linha' end, v_id, c.chave,
+                                         coalesce(v_valor, 'null'::jsonb), p_competencia);
+          v_alteradas := v_alteradas + 1;
+        exception when others then
+          v_erros := v_erros || jsonb_build_object('coluna', c.rotulo, 'id', v_id, 'erro', sqlerrm);
+        end;
+      end loop;
+      if not v_formulas then
+        v_formulas := exists (
+          select 1 from public.contabil_empresas e, jsonb_each(e.dados) d
+           where v_aba.tipo = 'matriz' and e.id = any(v_linhas) and jsonb_typeof(d.value) = 'object' and d.value ? 'f')
+          or exists (
+          select 1 from public.contabil_linhas li, jsonb_each(li.dados) d
+           where li.aba_id = p_aba and (li.id = any(v_linhas) or li.contabil_empresa_id = any(v_linhas))
+             and jsonb_typeof(d.value) = 'object' and d.value ? 'f');
+      end if;
+    end if;
+  end loop;
+
+  return jsonb_build_object('alteradas', v_alteradas, 'iguais', v_iguais, 'mantidas', v_mantidas,
+                            'sem_acesso', greatest(v_sem_acesso, 0), 'formulas', v_formulas, 'erros', v_erros);
+end;
+$$;
+revoke all on function public.contabil_preencher(text, text, uuid[], jsonb, boolean) from public, anon;
+grant execute on function public.contabil_preencher(text, text, uuid[], jsonb, boolean) to authenticated;
+
+comment on function public.contabil_preencher(text, text, uuid[], jsonb, boolean) is
+  'Preenchimento em lote do Contábil (várias empresas × colunas num mês), com as regras de contabil_salvar.';
+
+
+-- ---------------------------------------------------------------------
+-- 0040_perfil.sql
+-- ---------------------------------------------------------------------
+
+-- =====================================================================
+-- 0040 — Meu perfil mais completo
+-- ---------------------------------------------------------------------
+-- Cada pessoa passa a cuidar, em /perfil, de: foto, telefone, WhatsApp,
+-- ramal, aniversário (dia e mês), cargo, @apelido, bio e cor da capa.
+--
+-- Nada muda em quem pode alterar o quê:
+--   * a política profiles_update_proprio (0010) já deixa a pessoa
+--     editar a própria linha;
+--   * o gatilho protect_profile_privileges (0013) continua impedindo que
+--     ela mude a própria função, área ou situação.
+-- Esta migration só acrescenta campos e regras de formato, para que um
+-- valor inválido não entre nem por fora da tela.
+--
+-- O aniversário guarda só dia e mês ("MM-DD"): o perfil é visível para
+-- a equipe, então o ano de nascimento não é pedido nem guardado.
+-- =====================================================================
+
+alter table public.profiles
+  add column if not exists whatsapp    text,
+  add column if not exists ramal       text,
+  add column if not exists aniversario text;
+
+comment on column public.profiles.whatsapp is 'WhatsApp de trabalho, só dígitos com DDD (opcional; pode ser igual ao telefone).';
+comment on column public.profiles.ramal is 'Ramal interno, só dígitos.';
+comment on column public.profiles.aniversario is 'Dia e mês do aniversário, "MM-DD" (sem o ano).';
+
+do $$
+begin
+  if not exists (select 1 from pg_constraint where conname = 'profiles_telefone_formato') then
+    alter table public.profiles add constraint profiles_telefone_formato
+      check (telefone is null or telefone ~ '^[0-9]{8,13}$');
+  end if;
+  if not exists (select 1 from pg_constraint where conname = 'profiles_whatsapp_formato') then
+    alter table public.profiles add constraint profiles_whatsapp_formato
+      check (whatsapp is null or whatsapp ~ '^[0-9]{10,13}$');
+  end if;
+  if not exists (select 1 from pg_constraint where conname = 'profiles_ramal_formato') then
+    alter table public.profiles add constraint profiles_ramal_formato
+      check (ramal is null or ramal ~ '^[0-9]{1,8}$');
+  end if;
+  if not exists (select 1 from pg_constraint where conname = 'profiles_aniversario_formato') then
+    alter table public.profiles add constraint profiles_aniversario_formato
+      check (aniversario is null or aniversario ~ '^(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$');
+  end if;
+  if not exists (select 1 from pg_constraint where conname = 'profiles_cargo_tamanho') then
+    alter table public.profiles add constraint profiles_cargo_tamanho
+      check (cargo is null or length(cargo) <= 80);
+  end if;
+  if not exists (select 1 from pg_constraint where conname = 'profiles_capa_cor_formato') then
+    alter table public.profiles add constraint profiles_capa_cor_formato
+      check (capa_cor is null or capa_cor ~ '^#[0-9a-fA-F]{6}$');
+  end if;
+  -- A foto tem de estar na pasta da própria pessoa (a única em que ela
+  -- consegue gravar no bucket "portal"): ninguém aponta a foto de outro.
+  if not exists (select 1 from pg_constraint where conname = 'profiles_avatar_propria_pasta') then
+    alter table public.profiles add constraint profiles_avatar_propria_pasta
+      check (avatar_path is null or avatar_path like 'avatares/' || id::text || '/%');
+  end if;
+end $$;
+
+
+-- ---------------------------------------------------------------------
+-- 0041_legislacao.sql
+-- ---------------------------------------------------------------------
+
+-- =====================================================================
+-- PortalMPC — 0041 — Legislação e ajuda (menu Apoio)
+-- ---------------------------------------------------------------------
+-- Central de consulta da equipe: leis, decretos, instruções normativas,
+-- soluções de consulta, manuais, orientações internas… Cada item pode ter
+-- o texto (colado ou digitado), o link oficial e anexos de qualquer tipo
+-- aceito pelo portal (PDF, Word, Excel, imagens/prints, vídeo).
+--
+-- Nada aqui interpreta a norma: o conteúdo é o que a equipe cadastrar.
+-- O campo "situação" (vigente, alterada, revogada…) é informado por quem
+-- cadastra e deve ser conferido na fonte oficial.
+--
+-- Acesso (mesmo padrão da Central de conhecimento):
+--   tela.legislacao             ver a central
+--   dados.legislacao.editar     cadastrar, alterar e enviar arquivos
+--   dados.legislacao.excluir    mandar para a lixeira e restaurar
+-- Excluir é lógico (excluida_em): nada é apagado de vez pela tela.
+-- Arquivos ficam no bucket privado "arquivos", em legislacao/<item>/…
+-- =====================================================================
+
+create table if not exists public.legislacao_normas (
+  id                  uuid primary key default gen_random_uuid(),
+  titulo              text not null,
+  tipo                text not null default 'lei',
+  numero              text,
+  data_publicacao     date,
+  vigencia_inicio     date,
+  esfera              text not null default 'federal',
+  uf                  text,
+  municipio           text,
+  orgao               text,
+  situacao            text not null default 'vigente',
+  ementa              text not null default '',
+  conteudo            text not null default '',
+  nota_interna        text not null default '',
+  link_oficial        text,
+  assuntos            text[] not null default '{}',
+  areas               text[] not null default '{}',
+  -- [{ caminho, nome, tipo, tamanho }]
+  anexos              jsonb not null default '[]'::jsonb,
+  fixada              boolean not null default false,
+  visualizacoes       integer not null default 0,
+  texto_busca         text not null default '',
+  criado_por          uuid references public.profiles (id) on delete set null default auth.uid(),
+  criado_por_nome     text,
+  atualizado_por      uuid references public.profiles (id) on delete set null,
+  atualizado_por_nome text,
+  excluida_em         timestamptz,
+  excluida_por        uuid references public.profiles (id) on delete set null,
+  created_at          timestamptz not null default now(),
+  updated_at          timestamptz not null default now(),
+  constraint legislacao_titulo check (length(btrim(titulo)) between 1 and 200),
+  constraint legislacao_tipo check (tipo in (
+    'constituicao', 'emenda_constitucional', 'lei_complementar', 'lei', 'medida_provisoria', 'decreto',
+    'instrucao_normativa', 'resolucao', 'portaria', 'ato_declaratorio', 'solucao_consulta', 'parecer',
+    'convenio', 'ajuste_sinief', 'deliberacao', 'norma_contabil', 'jurisprudencia',
+    'manual', 'orientacao_interna', 'modelo', 'outro')),
+  constraint legislacao_esfera check (esfera in ('federal', 'estadual', 'municipal', 'interna', 'outra')),
+  constraint legislacao_uf check (uf is null or uf ~ '^[A-Z]{2}$'),
+  constraint legislacao_situacao check (situacao in ('vigente', 'alterada', 'revogada', 'suspensa', 'em_consulta', 'nao_informada')),
+  constraint legislacao_numero check (numero is null or length(numero) <= 60),
+  constraint legislacao_orgao check (orgao is null or length(orgao) <= 120),
+  constraint legislacao_municipio check (municipio is null or length(municipio) <= 120),
+  constraint legislacao_ementa check (length(ementa) <= 4000),
+  constraint legislacao_conteudo check (length(conteudo) <= 400000),
+  constraint legislacao_nota check (length(nota_interna) <= 20000),
+  constraint legislacao_link check (link_oficial is null or (link_oficial ~* '^https?://' and length(link_oficial) <= 1000)),
+  constraint legislacao_anexos check (jsonb_typeof(anexos) = 'array' and jsonb_array_length(anexos) <= 40),
+  constraint legislacao_listas check (cardinality(assuntos) <= 30 and cardinality(areas) <= 10)
+);
+
+comment on table public.legislacao_normas is
+  'Legislação e ajuda (Apoio): normas, manuais e orientações com texto, link oficial e anexos. Conteúdo cadastrado pela equipe — conferir sempre na fonte oficial.';
+
+create index if not exists legislacao_normas_atualizado_idx on public.legislacao_normas (updated_at desc) where excluida_em is null;
+create index if not exists legislacao_normas_publicacao_idx on public.legislacao_normas (data_publicacao desc) where excluida_em is null;
+
+create table if not exists public.legislacao_favoritos (
+  usuario_id uuid not null references public.profiles (id) on delete cascade default auth.uid(),
+  norma_id   uuid not null references public.legislacao_normas (id) on delete cascade,
+  created_at timestamptz not null default now(),
+  primary key (usuario_id, norma_id)
+);
+
+-- ---------------------------------------------------------------------
+-- Permissões
+-- ---------------------------------------------------------------------
+insert into public.permissoes_catalogo (chave, rotulo, descricao, grupo, rota, somente_admin, ordem) values
+  ('tela.legislacao',          'Legislação e ajuda',            'Consultar leis, normas, manuais e orientações cadastradas pela equipe.', 'telas', '/legislacao', false, 10),
+  ('dados.legislacao.editar',  'Cadastrar legislação e ajuda',  'Incluir e alterar normas e conteúdos de ajuda, com texto, link e arquivos.', 'dados', null, false, 67),
+  ('dados.legislacao.excluir', 'Excluir legislação e ajuda',    'Mandar itens da Legislação e ajuda para a lixeira (e restaurar).', 'dados', null, false, 68)
+on conflict (chave) do update
+  set rotulo = excluded.rotulo, descricao = excluded.descricao, grupo = excluded.grupo,
+      rota = excluded.rota, somente_admin = excluded.somente_admin, ordem = excluded.ordem, ativo = true;
+
+-- Quem já consulta a Central de conhecimento passa a ver a Legislação; quem
+-- escreve/exclui lá recebe o mesmo aqui. O administrador ajusta depois em
+-- Usuários e permissões (administradores já têm tudo).
+insert into public.usuario_permissoes (usuario_id, chave)
+select up.usuario_id, m.nova
+from public.usuario_permissoes up
+join public.profiles p on p.id = up.usuario_id and p.ativo
+join (values ('tela.conhecimento', 'tela.legislacao'),
+             ('dados.conhecimento.editar', 'dados.legislacao.editar'),
+             ('dados.conhecimento.excluir', 'dados.legislacao.excluir')) as m(antiga, nova)
+  on m.antiga = up.chave
+on conflict do nothing;
+
+-- ---------------------------------------------------------------------
+-- RLS
+-- ---------------------------------------------------------------------
+alter table public.legislacao_normas    enable row level security;
+alter table public.legislacao_favoritos enable row level security;
+
+do $$
+begin
+  if not exists (select 1 from pg_policies where tablename = 'legislacao_normas' and policyname = 'legislacao_normas_select') then
+    -- Na lixeira, só quem pode excluir enxerga (para restaurar).
+    create policy legislacao_normas_select on public.legislacao_normas for select to authenticated
+      using (public.tem_permissao('tela.legislacao')
+             and (excluida_em is null or public.tem_permissao('dados.legislacao.excluir')));
+    create policy legislacao_normas_insert on public.legislacao_normas for insert to authenticated
+      with check (public.tem_permissao('dados.legislacao.editar') and excluida_em is null);
+    create policy legislacao_normas_update on public.legislacao_normas for update to authenticated
+      using (public.tem_permissao('dados.legislacao.editar') or public.tem_permissao('dados.legislacao.excluir'))
+      with check (public.tem_permissao('dados.legislacao.editar') or public.tem_permissao('dados.legislacao.excluir'));
+    -- Sem política de DELETE: pela tela, nada é apagado de vez.
+
+    create policy legislacao_favoritos_proprios on public.legislacao_favoritos for all to authenticated
+      using (usuario_id = (select auth.uid()))
+      with check (usuario_id = (select auth.uid()) and public.tem_permissao('tela.legislacao'));
+  end if;
+end $$;
+
+-- ---------------------------------------------------------------------
+-- Carimbos, busca e regras de edição
+-- ---------------------------------------------------------------------
+create or replace function public.legislacao_carimbo()
+returns trigger
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  v_uid uuid := (select auth.uid());
+  v_nome text := (select nome from public.profiles where id = (select auth.uid()));
+  v_pode_editar boolean := v_uid is null or public.tem_permissao('dados.legislacao.editar');
+  v_pode_excluir boolean := v_uid is null or public.tem_permissao('dados.legislacao.excluir');
+begin
+  new.titulo := btrim(new.titulo);
+  new.numero := nullif(btrim(coalesce(new.numero, '')), '');
+  new.orgao := nullif(btrim(coalesce(new.orgao, '')), '');
+  new.municipio := nullif(btrim(coalesce(new.municipio, '')), '');
+  new.uf := nullif(upper(btrim(coalesce(new.uf, ''))), '');
+  new.link_oficial := nullif(btrim(coalesce(new.link_oficial, '')), '');
+  new.assuntos := coalesce(array(select distinct lower(btrim(x)) from unnest(new.assuntos) x where btrim(x) <> ''), '{}');
+  new.areas := coalesce(array(select distinct btrim(x) from unnest(new.areas) x where btrim(x) <> ''), '{}');
+
+  if tg_op = 'INSERT' then
+    if v_uid is not null then new.criado_por := v_uid; end if;
+    new.criado_por_nome := coalesce((select nome from public.profiles where id = new.criado_por), new.criado_por_nome);
+    new.atualizado_por := new.criado_por;
+    new.atualizado_por_nome := new.criado_por_nome;
+    new.visualizacoes := 0;
+    new.excluida_em := null;
+    new.excluida_por := null;
+    new.created_at := now();
+    new.updated_at := now();
+  else
+    new.criado_por := old.criado_por;
+    new.criado_por_nome := old.criado_por_nome;
+    new.created_at := old.created_at;
+
+    -- Lixeira: só quem tem a permissão de excluir manda ou tira de lá.
+    if new.excluida_em is distinct from old.excluida_em then
+      if not v_pode_excluir then
+        raise exception 'Você não tem permissão para excluir itens da Legislação e ajuda.' using errcode = '42501';
+      end if;
+      new.excluida_em := case when new.excluida_em is null then null else now() end;
+      new.excluida_por := case when new.excluida_em is null then null else v_uid end;
+    else
+      new.excluida_por := old.excluida_por;
+    end if;
+
+    -- Conteúdo: só quem cadastra altera (quem só exclui mexe apenas na lixeira).
+    if (new.titulo, new.tipo, new.numero, new.data_publicacao, new.vigencia_inicio, new.esfera, new.uf, new.municipio,
+        new.orgao, new.situacao, new.ementa, new.conteudo, new.nota_interna, new.link_oficial, new.assuntos,
+        new.areas, new.anexos, new.fixada)
+       is distinct from
+       (old.titulo, old.tipo, old.numero, old.data_publicacao, old.vigencia_inicio, old.esfera, old.uf, old.municipio,
+        old.orgao, old.situacao, old.ementa, old.conteudo, old.nota_interna, old.link_oficial, old.assuntos,
+        old.areas, old.anexos, old.fixada) then
+      if not v_pode_editar then
+        raise exception 'Você não tem permissão para alterar a Legislação e ajuda.' using errcode = '42501';
+      end if;
+      if old.excluida_em is not null and new.excluida_em is not null then
+        raise exception 'Restaure o item da lixeira antes de alterá-lo.' using errcode = '22023';
+      end if;
+      new.updated_at := now();
+      new.atualizado_por := coalesce(v_uid, old.atualizado_por);
+      new.atualizado_por_nome := coalesce(v_nome, old.atualizado_por_nome);
+    else
+      -- Leitura e lixeira não contam como atualização.
+      new.updated_at := old.updated_at;
+      new.atualizado_por := old.atualizado_por;
+      new.atualizado_por_nome := old.atualizado_por_nome;
+    end if;
+  end if;
+
+  new.texto_busca := public.texto_normalizado(concat_ws(' ', new.titulo, new.numero, new.orgao, new.municipio, new.uf,
+    new.ementa, new.nota_interna, array_to_string(new.assuntos, ' '), array_to_string(new.areas, ' '),
+    replace(new.tipo, '_', ' '),
+    (select string_agg(a ->> 'nome', ' ') from jsonb_array_elements(new.anexos) a),
+    left(new.conteudo, 200000)));
+  return new;
+end;
+$$;
+
+revoke all on function public.legislacao_carimbo() from public, anon, authenticated;
+
+create or replace trigger trg_legislacao_carimbo
+  before insert or update on public.legislacao_normas
+  for each row execute function public.legislacao_carimbo();
+create or replace trigger trg_audit_legislacao_normas
+  after insert or delete on public.legislacao_normas
+  for each row execute function public.registrar_auditoria();
+
+/**
+ * Lixeira e restauração entram na auditoria (audit_logs). Só os campos que
+ * dizem o que aconteceu — o texto da norma pode ser longo e não é copiado.
+ */
+create or replace function public.legislacao_auditar_lixeira()
+returns trigger
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  v_uid uuid := (select auth.uid());
+begin
+  if new.excluida_em is distinct from old.excluida_em then
+    insert into public.audit_logs (usuario_id, usuario_email, usuario_nome, acao, tabela, registro_id,
+                                   dados_anteriores, dados_novos, campos_alterados, contexto)
+    select v_uid, p.email, p.nome, 'UPDATE'::public.audit_acao, 'legislacao_normas', new.id::text,
+           jsonb_build_object('titulo', old.titulo, 'excluida_em', old.excluida_em),
+           jsonb_build_object('titulo', new.titulo, 'excluida_em', new.excluida_em),
+           array['excluida_em'],
+           jsonb_build_object('origem', 'trigger', 'evento', case when new.excluida_em is null then 'restaurar' else 'lixeira' end)
+    from (select 1) x left join public.profiles p on p.id = v_uid;
+  end if;
+  return null;
+end;
+$$;
+revoke all on function public.legislacao_auditar_lixeira() from public, anon, authenticated;
+
+create or replace trigger trg_legislacao_auditar_lixeira
+  after update on public.legislacao_normas
+  for each row execute function public.legislacao_auditar_lixeira();
+
+/** Conta a leitura (uma chamada por abertura). */
+create or replace function public.legislacao_registrar_leitura(p_norma uuid)
+returns void
+language sql security definer set search_path = ''
+as $$
+  update public.legislacao_normas set visualizacoes = visualizacoes + 1
+  where id = p_norma and excluida_em is null and public.tem_permissao('tela.legislacao');
+$$;
+revoke all on function public.legislacao_registrar_leitura(uuid) from public, anon;
+grant execute on function public.legislacao_registrar_leitura(uuid) to authenticated;
+
+-- ---------------------------------------------------------------------
+-- Arquivos: a pasta legislacao/<item>/… entra no controle por caminho
+-- (as demais pastas ficam exatamente como na 0031).
+-- ---------------------------------------------------------------------
+create or replace function public.arquivo_acesso(p_nome text, p_gravar boolean)
+returns boolean
+language plpgsql stable security definer set search_path = ''
+as $$
+declare
+  v_partes text[] := string_to_array(p_nome, '/');
+  v_id uuid;
+begin
+  if not public.is_active() or coalesce(array_length(v_partes, 1), 0) < 3 then
+    return false;
+  end if;
+  begin
+    v_id := v_partes[2]::uuid;
+  exception when others then
+    return false;
+  end;
+  return case v_partes[1]
+    when 'chat' then public.chat_participa(v_id) and (not p_gravar or public.tem_permissao('tela.chat'))
+    when 'tarefas' then public.tarefa_pode_ver(v_id)
+    when 'conhecimento' then case when p_gravar then public.tem_permissao('dados.conhecimento.editar')
+                                  else public.tem_permissao('tela.conhecimento') end
+    when 'empresas' then case when p_gravar then public.can_write_legalizacao() else public.can_read_legalizacao() end
+    when 'legislacao' then case when p_gravar then public.tem_permissao('dados.legislacao.editar')
+                                else public.tem_permissao('tela.legislacao') end
+    else false
+  end;
+end;
+$$;
+revoke all on function public.arquivo_acesso(text, boolean) from public, anon;
+grant execute on function public.arquivo_acesso(text, boolean) to authenticated;
+
+
+-- ---------------------------------------------------------------------
+-- 0042_legislacao_busca.sql
+-- ---------------------------------------------------------------------
+
+-- =====================================================================
+-- PortalMPC — 0042 — Legislação e ajuda na busca global (Ctrl+K)
+-- ---------------------------------------------------------------------
+-- Mesma função da 0036, com um grupo a mais no fim ("legislacao"). A
+-- função continua sem security definer: cada pessoa só encontra o que a
+-- RLS de cada tabela já deixa ver (Legislação: quem tem tela.legislacao).
+-- =====================================================================
+
+create or replace function public.busca_global(p_termo text)
+returns jsonb
+language plpgsql stable
+set search_path = ''
+as $$
+declare
+  v_termo text := btrim(coalesce(p_termo, ''));
+  v_digitos text := regexp_replace(coalesce(p_termo, ''), '\D', '', 'g');
+  v_resultado jsonb := '{}'::jsonb;
+begin
+  if length(v_termo) < 2 then
+    return v_resultado;
+  end if;
+
+  v_resultado := v_resultado || jsonb_build_object('empresas', coalesce((
+    select jsonb_agg(jsonb_build_object('id', e.id, 'titulo', e.razao_social,
+             'detalhe', concat_ws(' · ', e.cnpj, e.cidade, e.status)))
+    from (select * from public.legalizacao_empresas e
+          where e.razao_social ilike '%' || v_termo || '%'
+             or (length(v_digitos) >= 3 and coalesce(e.cnpj, '') like v_digitos || '%')
+             or coalesce(e.codigo, '') = v_termo
+          order by case when e.razao_social ilike v_termo || '%' then 0 else 1 end, e.razao_social
+          limit 6) e), '[]'::jsonb));
+
+  -- Contábil: a função própria aplica as regras de acesso da planilha.
+  v_resultado := v_resultado || jsonb_build_object('contabil', public.contabil_busca(v_termo));
+
+  v_resultado := v_resultado || jsonb_build_object('processos', coalesce((
+    select jsonb_agg(jsonb_build_object('id', p.id, 'titulo', p.empresa,
+             'detalhe', concat_ws(' · ', p.tipo_servico, p.status, p.protocolo)))
+    from (select * from public.legalizacao_processos p
+          where p.empresa ilike '%' || v_termo || '%'
+             or coalesce(p.protocolo, '') ilike '%' || v_termo || '%'
+             or (length(v_digitos) >= 3 and coalesce(p.cnpj, '') like v_digitos || '%')
+          order by p.updated_at desc limit 5) p), '[]'::jsonb));
+
+  v_resultado := v_resultado || jsonb_build_object('posts', coalesce((
+    select jsonb_agg(jsonb_build_object('id', f.id, 'titulo', left(f.texto, 120),
+             'detalhe', (select a.nome from public.profiles a where a.id = f.autor_id)))
+    from (select * from public.forum_posts f
+          where f.busca @@ websearch_to_tsquery('portuguese', v_termo) or f.texto ilike '%' || v_termo || '%'
+          order by f.created_at desc limit 5) f), '[]'::jsonb));
+
+  v_resultado := v_resultado || jsonb_build_object('pessoas', coalesce((
+    select jsonb_agg(jsonb_build_object('id', p.id, 'titulo', p.nome,
+             'detalhe', concat_ws(' · ', '@' || p.apelido, p.cargo)))
+    from (select * from public.profiles p
+          where p.ativo and (p.nome ilike '%' || v_termo || '%' or coalesce(p.apelido, '') ilike '%' || v_termo || '%')
+          order by p.nome limit 5) p), '[]'::jsonb));
+
+  v_resultado := v_resultado || jsonb_build_object('cidades', coalesce((
+    select jsonb_agg(jsonb_build_object('id', m.codigo_ibge, 'titulo', m.nome || ' / ' || m.uf,
+             'detalhe', case when m.capital then 'Capital' else 'Município' end, 'uf', m.uf))
+    from (select * from public.brasil_municipios m
+          where m.nome_busca like public.normalizar_nome_local(v_termo) || '%'
+          order by m.capital desc, length(m.nome), m.nome limit 5) m), '[]'::jsonb));
+
+  v_resultado := v_resultado || jsonb_build_object('agenda', coalesce((
+    select jsonb_agg(jsonb_build_object('id', c.id, 'titulo', c.titulo,
+             'detalhe', concat_ws(' · ', nullif(c.tipo, ''), to_char(c.data, 'DD/MM/YYYY'), c.departamento),
+             'data', c.data))
+    from (select * from public.calendario_eventos c
+          where c.titulo ilike '%' || v_termo || '%' or coalesce(c.empresa, '') ilike '%' || v_termo || '%'
+          order by c.data desc limit 5) c), '[]'::jsonb));
+
+  -- Legislação e ajuda: a RLS (função sem security definer) mostra só a quem tem a tela.
+  v_resultado := v_resultado || jsonb_build_object('legislacao', coalesce((
+    select jsonb_agg(jsonb_build_object('id', l.id, 'titulo', l.titulo,
+             'detalhe', concat_ws(' · ', nullif(l.numero, ''), l.orgao, case l.situacao when 'revogada' then 'revogada' when 'alterada' then 'alterada' end)))
+    from (select * from public.legislacao_normas l
+          where l.excluida_em is null
+            and l.texto_busca like '%' || public.texto_normalizado(v_termo) || '%'
+          order by case when public.texto_normalizado(l.titulo) like '%' || public.texto_normalizado(v_termo) || '%' then 0 else 1 end,
+                   l.fixada desc, l.updated_at desc
+          limit 5) l), '[]'::jsonb));
+
+  return v_resultado;
+end;
+$$;
 
 
 commit;

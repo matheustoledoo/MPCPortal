@@ -6,6 +6,7 @@
  *   tarefas/<tarefa>/…         quem enxerga a tarefa
  *   conhecimento/<artigo>/…    leitura: tela.conhecimento · escrita: editores
  *   empresas/<empresa>/…       leitura/escrita da Legalização
+ *   legislacao/<item>/…        leitura: tela.legislacao · escrita: quem cadastra
  *
  * Nada aqui é público: toda leitura passa por URL assinada de curta duração.
  * A validação de tipo e tamanho é repetida pelo Storage (lista de MIME e
@@ -47,7 +48,7 @@ const TIPOS: Record<string, string> = {
 export const EXTENSOES_ACEITAS = Object.keys(TIPOS);
 export const ACEITA_INPUT = EXTENSOES_ACEITAS.map((e) => `.${e}`).join(',');
 
-export type PastaArquivo = 'chat' | 'tarefas' | 'conhecimento' | 'empresas';
+export type PastaArquivo = 'chat' | 'tarefas' | 'conhecimento' | 'empresas' | 'legislacao';
 
 function extensao(nome: string): string {
   const p = nome.lastIndexOf('.');

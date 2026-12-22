@@ -25,6 +25,11 @@ export interface Perfil {
   cargo?: string | null;
   avatar_path?: string | null;
   capa_cor?: string | null;
+  /** Contatos do Meu perfil (migration 0040). */
+  whatsapp?: string | null;
+  ramal?: string | null;
+  /** "MM-DD", sem o ano. */
+  aniversario?: string | null;
   created_at: string;
   updated_at: string;
 }

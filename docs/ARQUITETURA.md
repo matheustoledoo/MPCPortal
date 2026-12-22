@@ -235,6 +235,36 @@ Alterações de dados ─────▶ audit_logs (gatilho já existente)
 - **Rotas e módulos** vêm de uma tabela única (`TELAS` em `src/lib/monitoramento.ts`): tela nova
   aparece com nome próprio no painel acrescentando uma linha ali; sem isso aparece pelo endereço.
 
+### Preencher em lote (Contábil)
+
+```
+Planilha (seleção / filtradas / uma empresa) ─┐
+Fechamento mensal (seção, cartão, mapa) ──────┤
+                                              ▼
+            DialogoPreencherLote (src/components/contabil/PreencherLote.tsx)
+                                              │ planejarLote(): um mês por chamada
+                                              │ (trimestral/anual: 1º mês do período)
+                                              ▼
+            contabil_preencher(aba, mês, ids ≤3000, {coluna: valor}, só_vazias)
+              • mesmas regras de contabil_salvar (acesso, colunas, senhas, mês travado)
+              • valores por período: insert … on conflict, numa instrução por coluna
+              • cadastro/lista: contabil_salvar linha a linha (mesma validação)
+              • devolve alteradas / iguais / mantidas / sem_acesso / erros / fórmulas
+```
+
+`src/lib/contabil-lote.ts` (testado) faz o plano e soma os resultados; se o banco avisar que há
+fórmulas nas linhas tocadas, a tela recalcula as dependentes daquele mês e grava com
+`contabil_salvar_lote`.
+
+### Legislação e ajuda
+
+`/legislacao` carrega a lista sem o texto completo (só os campos de resumo) e procura localmente;
+com 3+ letras também consulta `texto_busca` no banco (que inclui o texto). A ficha carrega o item
+inteiro ao abrir. Arquivos vão para `arquivos/legislacao/<item>/…`: o item novo já nasce com id
+no navegador para que os arquivos possam subir antes de salvar (e são apagados se o cadastro for
+descartado). Excluir é lógico (`excluida_em`), com gatilho que só deixa quem tem
+`dados.legislacao.excluir` mexer na lixeira.
+
 ---
 
 ## Fluxo de autenticação
