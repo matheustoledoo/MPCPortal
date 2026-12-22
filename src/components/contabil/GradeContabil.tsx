@@ -2,14 +2,14 @@
 
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
-import { ArrowDown, ArrowUp, Check, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Eye, Filter, Lock, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Eye, Filter, Lock } from 'lucide-react';
 
+import { ListaMarcavel } from '@/components/contabil/FiltroMultiplo';
 import { Popover, cn } from '@/components/ui';
 import {
   categoriaDe,
   comparar,
   lerEntrada,
-  normalizar,
   textoDoValor,
   tomDoStatus,
   valorDaCelula,
@@ -43,6 +43,7 @@ export function GradeContabil({
   aoOrdenar,
   filtros,
   aoFiltrar,
+  linhasDoFiltro,
   aoSalvar,
   aoAbrirLinha,
   aoRevelar,
@@ -57,6 +58,12 @@ export function GradeContabil({
   aoOrdenar: (o: { chave: string; asc: boolean } | null) => void;
   filtros: FiltrosColuna;
   aoFiltrar: (chave: string, valores: string[]) => void;
+  /**
+   * Linhas que passam em todos os filtros MENOS o da coluna pedida: é de
+   * onde saem as opções do filtro dela (sem isso, as opções vêm das linhas
+   * já filtradas e as demais somem depois de marcar a primeira).
+   */
+  linhasDoFiltro?: (chave: string) => LinhaContabil[];
   aoSalvar: (linha: LinhaContabil, coluna: ColunaContabil, valor: ValorCelula) => Promise<unknown>;
   aoAbrirLinha: (linha: LinhaContabil) => void;
   aoRevelar: (linha: LinhaContabil, coluna: ColunaContabil) => Promise<string | null>;
@@ -76,6 +83,10 @@ export function GradeContabil({
   const [altura, setAltura] = useState(600);
   const [filtroAberto, setFiltroAberto] = useState<string | null>(null);
   const ancoras = useRef<Record<string, HTMLButtonElement | null>>({});
+  const linhasFiltroAberto = useMemo(
+    () => (filtroAberto && linhasDoFiltro ? linhasDoFiltro(filtroAberto) : linhas),
+    [filtroAberto, linhasDoFiltro, linhas],
+  );
 
   useLayoutEffect(() => {
     const el = rolagem.current;
@@ -310,7 +321,7 @@ export function GradeContabil({
         <FiltroColuna
           ancora={{ current: ancoras.current[filtroAberto] ?? null }}
           coluna={colunas.find((c) => c.chave === filtroAberto)!}
-          linhas={linhas}
+          linhas={linhasFiltroAberto}
           selecionados={filtros[filtroAberto] ?? []}
           aoMudar={(v) => aoFiltrar(filtroAberto, v)}
           aoFechar={() => setFiltroAberto(null)}
@@ -617,7 +628,6 @@ function FiltroColuna({
   aoMudar: (v: string[]) => void;
   aoFechar: () => void;
 }) {
-  const [busca, setBusca] = useState('');
   const valores = useMemo(() => {
     const cont = new Map<string, number>();
     for (const l of linhas) {
@@ -626,41 +636,10 @@ function FiltroColuna({
     }
     return [...cont.entries()].sort((a, b) => comparar(a[0], b[0]));
   }, [linhas, coluna]);
-  const visiveis = valores.filter(([v]) => !busca || normalizar(v).includes(normalizar(busca)));
-  const alternar = (v: string) => aoMudar(selecionados.includes(v) ? selecionados.filter((x) => x !== v) : [...selecionados, v]);
 
   return (
     <Popover ancora={ancora} aberto aoFechar={aoFechar} largura={260}>
-      <div className="border-b border-borda p-2">
-        <p className="mb-1.5 px-1 text-xs font-semibold text-texto">{coluna.rotulo}</p>
-        <input
-          autoFocus
-          value={busca}
-          onChange={(e) => setBusca(e.target.value)}
-          placeholder="Buscar valor…"
-          className="h-8 w-full rounded-md border border-borda-forte px-2 text-xs outline-none focus:border-marca-500"
-        />
-      </div>
-      <ul className="max-h-64 min-h-0 flex-1 overflow-y-auto py-1">
-        {visiveis.map(([v, n]) => (
-          <li key={v}>
-            <button onClick={() => alternar(v)} className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs hover:bg-superficie">
-              <span className={cn('flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded border', selecionados.includes(v) ? 'border-marca-600 bg-marca-600 text-white' : 'border-borda-forte')}>
-                {selecionados.includes(v) && <Check className="h-2.5 w-2.5" />}
-              </span>
-              <span className="min-w-0 flex-1 truncate">{v}</span>
-              <span className="tabular-nums text-texto-fraco">{n}</span>
-            </button>
-          </li>
-        ))}
-      </ul>
-      {selecionados.length > 0 && (
-        <div className="border-t border-borda p-2">
-          <button onClick={() => aoMudar([])} className="flex items-center gap-1 text-xs font-medium text-marca-700 hover:underline">
-            <X className="h-3 w-3" /> Limpar filtro
-          </button>
-        </div>
-      )}
+      <ListaMarcavel titulo={coluna.rotulo} valores={valores} selecionados={selecionados} aoMudar={aoMudar} />
     </Popover>
   );
 }

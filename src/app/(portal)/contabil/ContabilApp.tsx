@@ -42,6 +42,7 @@ import {
 import { DialogoIncluirContabil, type EmpresaParaIncluir } from '@/components/contabil/DialogoIncluirContabil';
 import { EditorConteudoAba } from '@/components/contabil/EditorConteudoAba';
 import { EditorEstrutura } from '@/components/contabil/EditorEstrutura';
+import { FiltroMultiplo } from '@/components/contabil/FiltroMultiplo';
 import { GradeContabil, type FiltrosColuna } from '@/components/contabil/GradeContabil';
 import { ImportarContabil } from '@/components/contabil/ImportarContabil';
 import { useContabil } from '@/components/contabil/MesContabil';
@@ -51,7 +52,6 @@ import {
   Botao,
   Campo,
   Carregando,
-  Combo,
   EstadoErro,
   EstadoVazio,
   Modal,
@@ -112,6 +112,13 @@ function alvoDe(aba: AbaContabil, linha: LinhaContabil): { alvo: 'empresa' | 'li
   return { alvo: 'linha', id: linha.linha_id ?? linha.empresa_id ?? linha.id };
 }
 
+/** Chave do filtro de responsável em `filtrarLinhas(ignorar)` (não colide com chave de coluna). */
+const FILTRO_RESPONSAVEL = '@responsavel';
+const SEM_RESPONSAVEL = '(sem responsável)';
+function nomeDoResponsavel(l: LinhaContabil): string {
+  return String(l.responsavel ?? '').trim() || SEM_RESPONSAVEL;
+}
+
 /** Ícone de cada guia da planilha (pelo id da aba); as demais usam o ícone genérico. */
 const ICONE_ABA: Record<string, typeof Sheet> = {
   fechamento: ClipboardCheck,
@@ -162,7 +169,8 @@ export function ContabilApp({
 
   const [busca, setBusca] = useState(buscaInicial);
   const [categorias, setCategorias] = useState<CategoriaContabil[]>(situacaoInicial ? [situacaoInicial] : []);
-  const [responsavel, setResponsavel] = useState<string | null>(null);
+  // Responsáveis marcados no filtro (pode ser mais de um).
+  const [responsaveisFiltro, setResponsaveisFiltro] = useState<string[]>([]);
   const [respPedido] = useState(responsavelInicial);
   const [confirmarEdicoes, setConfirmarEdicoes] = useState(true);
   const [importar, setImportar] = useState(false);
@@ -234,8 +242,7 @@ export function ContabilApp({
     const alvo = respPedido.trim().toUpperCase();
     const nomes = [...new Set(planilha.linhas.map((l) => String(l.responsavel ?? '').trim()).filter(Boolean))];
     const nome = nomes.find((n) => n.toUpperCase() === alvo) ?? nomes.find((n) => alvo.startsWith(n.toUpperCase()) || n.toUpperCase().startsWith(alvo));
-    const achou = nome ? { responsavel: nome } : undefined;
-    setResponsavel(achou?.responsavel ?? null);
+    setResponsaveisFiltro(nome ? [nome] : []);
     // só na primeira carga
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [planilha?.aba.id]);
@@ -298,34 +305,56 @@ export function ContabilApp({
     return planilha.colunas.filter((c) => !esc.includes(c.chave) || c.fixa);
   }, [planilha, abaId, ocultas]);
 
-  const responsaveis = useMemo(() => {
-    const s = new Set<string>();
-    for (const l of planilha?.linhas ?? []) if (l.responsavel) s.add(l.responsavel);
-    return [...s].sort((a, b) => a.localeCompare(b, 'pt-BR'));
-  }, [planilha]);
+  const temResponsavel = useMemo(() => (planilha?.linhas ?? []).some((l) => l.responsavel), [planilha]);
 
   const filtrosAba = useMemo(() => (abaId ? (filtros[abaId] ?? {}) : {}), [filtros, abaId]);
 
+  /**
+   * Linhas que passam nos filtros da tela. `ignorar` deixa um filtro de fora
+   * (a chave da coluna ou FILTRO_RESPONSAVEL): as opções de cada filtro saem
+   * das linhas que passam nos OUTROS, como no Excel — assim dá para marcar
+   * várias opções no mesmo filtro.
+   */
+  const filtrarLinhas = useCallback(
+    (ignorar?: string) => {
+      if (!planilha) return [];
+      const termo = normalizar(busca.trim());
+      const termoDigitos = busca.replace(/\D/g, '');
+      const porEmpresa = planilha.aba.tipo !== 'lista';
+      const respMarcados = ignorar === FILTRO_RESPONSAVEL ? [] : responsaveisFiltro;
+      const porColuna = Object.entries(filtrosAba)
+        .filter(([chave, valores]) => chave !== ignorar && valores.length > 0)
+        .map(([chave, valores]) => ({ coluna: planilha.colunas.find((x) => x.chave === chave), valores: new Set(valores) }))
+        .filter((f): f is { coluna: ColunaContabil; valores: Set<string> } => !!f.coluna);
+      return planilha.linhas.filter((l) => {
+        if (porEmpresa && categorias.length && !categorias.includes(l.categoria ?? 'ativa')) return false;
+        if (respMarcados.length && !respMarcados.includes(nomeDoResponsavel(l))) return false;
+        for (const f of porColuna) {
+          if (!f.valores.has(textoDoValor(f.coluna, valorDaCelula(l, f.coluna)) || '(vazio)')) return false;
+        }
+        if (!termo) return true;
+        if (termoDigitos.length >= 4 && l.cnpj?.includes(termoDigitos)) return true;
+        if (l.codigo && l.codigo === busca.trim()) return true;
+        const textos = [l.razao_social, l.codigo, l.responsavel, ...planilha.colunas.filter((c) => c.tipo !== 'segredo').map((c) => textoDoValor(c, valorDaCelula(l, c)))];
+        return textos.some((t) => t && normalizar(String(t)).includes(termo));
+      });
+    },
+    [planilha, busca, categorias, responsaveisFiltro, filtrosAba],
+  );
+
+  // Opções do filtro de responsável, com quantas linhas cada um tem.
+  const opcoesResponsavel = useMemo(() => {
+    const cont = new Map<string, number>();
+    for (const l of filtrarLinhas(FILTRO_RESPONSAVEL)) {
+      const n = nomeDoResponsavel(l);
+      cont.set(n, (cont.get(n) ?? 0) + 1);
+    }
+    return [...cont.entries()].sort((a, b) => (a[0] === SEM_RESPONSAVEL ? 1 : b[0] === SEM_RESPONSAVEL ? -1 : a[0].localeCompare(b[0], 'pt-BR')));
+  }, [filtrarLinhas]);
+
   const linhas = useMemo(() => {
     if (!planilha) return [];
-    const termo = normalizar(busca.trim());
-    const termoDigitos = busca.replace(/\D/g, '');
-    const porEmpresa = planilha.aba.tipo !== 'lista';
-    let lista = planilha.linhas.filter((l) => {
-      if (porEmpresa && categorias.length && !categorias.includes(l.categoria ?? 'ativa')) return false;
-      if (responsavel && l.responsavel !== responsavel) return false;
-      for (const [chave, valores] of Object.entries(filtrosAba)) {
-        if (!valores.length) continue;
-        const c = planilha.colunas.find((x) => x.chave === chave);
-        if (!c) continue;
-        if (!valores.includes(textoDoValor(c, valorDaCelula(l, c)) || '(vazio)')) return false;
-      }
-      if (!termo) return true;
-      if (termoDigitos.length >= 4 && l.cnpj?.includes(termoDigitos)) return true;
-      if (l.codigo && l.codigo === busca.trim()) return true;
-      const textos = [l.razao_social, l.codigo, l.responsavel, ...planilha.colunas.filter((c) => c.tipo !== 'segredo').map((c) => textoDoValor(c, valorDaCelula(l, c)))];
-      return textos.some((t) => t && normalizar(String(t)).includes(termo));
-    });
+    let lista = filtrarLinhas();
     if (ordenacao) {
       const c = planilha.colunas.find((x) => x.chave === ordenacao.chave);
       if (c) {
@@ -336,7 +365,7 @@ export function ContabilApp({
       }
     }
     return lista;
-  }, [planilha, busca, categorias, responsavel, filtrosAba, ordenacao]);
+  }, [planilha, filtrarLinhas, ordenacao]);
 
   const contagemCategorias = useMemo(() => {
     const m: Partial<Record<CategoriaContabil, number>> = {};
@@ -349,7 +378,7 @@ export function ContabilApp({
 
   const linhaSelecionada = planilha?.linhas.find((l) => l.id === linhaAberta) ?? null;
   const podeLote = !!planilha && !!aba && aba.tipo !== 'referencia' && (acesso.admin || acesso.pode_editar) && colunasParaLote(liberarMesTravado(planilha)).length > 0;
-  const filtrosAtivos = categorias.length + (responsavel ? 1 : 0) + Object.values(filtrosAba).filter((v) => v.length).length + (busca ? 1 : 0);
+  const filtrosAtivos = categorias.length + (responsaveisFiltro.length ? 1 : 0) + Object.values(filtrosAba).filter((v) => v.length).length + (busca ? 1 : 0);
 
   /* --------------------------------------------------------- ações */
 
@@ -621,7 +650,7 @@ export function ContabilApp({
   function limparFiltros() {
     setBusca('');
     setCategorias([]);
-    setResponsavel(null);
+    setResponsaveisFiltro([]);
     if (abaId) setFiltros((f) => ({ ...f, [abaId]: {} }));
   }
 
@@ -733,10 +762,8 @@ export function ContabilApp({
                 </button>
               )}
             </div>
-            {responsaveis.length > 0 && (
-              <div className="w-48">
-                <Combo valor={responsavel} opcoes={responsaveis} aoMudar={setResponsavel} placeholder="Responsável" tamanho="sm" />
-              </div>
+            {temResponsavel && (
+              <FiltroMultiplo className="w-48" rotulo="Responsável" valores={opcoesResponsavel} selecionados={responsaveisFiltro} aoMudar={setResponsaveisFiltro} />
             )}
             <Botao ref={ancoraColunas} variante="secundario" tamanho="sm" onClick={() => setMenuColunas((v) => !v)}>
               <Columns3 className="h-4 w-4" /> Colunas
@@ -867,6 +894,7 @@ export function ContabilApp({
                 aoOrdenar={setOrdenacao}
                 filtros={filtrosAba}
                 aoFiltrar={(chave, valores) => abaId && setFiltros((f) => ({ ...f, [abaId]: { ...(f[abaId] ?? {}), [chave]: valores } }))}
+                linhasDoFiltro={filtrarLinhas}
                 aoSalvar={salvar}
                 aoAbrirLinha={(l) => {
                   setLinhaAberta(l.id);
