@@ -625,3 +625,54 @@ pelo próprio teste), para não gravar atividade de teste no banco.
 
 Os avisos do Supabase para as funções novas são os mesmos `SECURITY DEFINER` das demais RPCs do
 portal; `atividade_login_falhou` liberada para `anon` é intencional (ver 10.1).
+
+---
+
+## 11. Dezembro/2026 — lote do Contábil, Meu perfil e Legislação (migrations 0039 a 0042)
+
+### 11.1 Preencher em lote (`contabil_preencher`, 0039)
+
+- `SECURITY DEFINER`, mas refaz as checagens de `contabil_salvar`: aba visível, `pode_editar`,
+  coluna visível e fora de `colunas_leitura`, nada de `segredo`, `soma`, `prazo`, `referencia` ou
+  `acumulado`, fórmulas recusadas, mês travado recusado, empresas fora da carteira da pessoa
+  ignoradas (contadas em `sem_acesso`). Limites: 3.000 empresas e 60 colunas por chamada.
+- Cada célula alterada entra em `audit_logs` pelo gatilho já existente.
+- `contabil_valor_atual` (interna) não é executável por `authenticated`.
+- Teste: `supabase/testes/contabil_lote.sql` (resultado de 22/12/2026 no cabeçalho), em transação
+  desfeita: colaboradora só alcança as empresas dela, mês travado recusado, aba Senhas recusada,
+  pessoa sem a tela recusada, 12 registros de auditoria.
+
+### 11.2 Meu perfil (0040)
+
+- Nenhuma permissão nova: a política `profiles_update_proprio` e o gatilho
+  `protect_profile_privileges` continuam valendo (ninguém muda a própria função, área ou situação).
+- Regras de formato no banco: telefone e WhatsApp só dígitos, ramal até 8 dígitos, aniversário
+  `MM-DD` (o ano não é guardado), cargo até 80, cor da capa `#RRGGBB` e **a foto precisa estar em
+  `avatares/<o próprio id>/`** — ninguém aponta a foto de outra pessoa.
+- Os contatos ficam visíveis para quem está ativo no portal (a mesma regra de leitura de
+  `profiles` desde a 0010); a tela avisa isso.
+
+### 11.3 Legislação e ajuda (0041, 0042)
+
+| Tabela | Ler | Gravar |
+|---|---|---|
+| `legislacao_normas` | `tela.legislacao` (itens na lixeira: só quem tem `dados.legislacao.excluir`) | inserir/alterar: `dados.legislacao.editar`; lixeira e restauração: `dados.legislacao.excluir`; **sem DELETE** |
+| `legislacao_favoritos` | a própria pessoa | a própria pessoa, com a tela |
+| arquivos `legislacao/<item>/…` | `tela.legislacao` | `dados.legislacao.editar` |
+
+- O gatilho `legislacao_carimbo` grava autor e data, normaliza campos, monta o índice de busca e
+  impede: quem só edita mexer na lixeira, quem só exclui alterar o conteúdo, e alterar item que
+  está na lixeira. Inclusão entra em `audit_logs`; lixeira e restauração também (sem copiar o
+  texto, que pode ser longo).
+- `link_oficial` só aceita `http(s)://` (no banco e na tela).
+- `arquivo_acesso` ganhou o ramo `legislacao`; os demais ramos ficaram idênticos.
+- A busca global continua sem `SECURITY DEFINER`: a Legislação só aparece para quem tem a tela.
+- Teste: `supabase/testes/legislacao.sql` (resultado de 22/12/2026 no cabeçalho) — leitor não
+  cadastra nem altera, editor não manda para a lixeira, ninguém apaga de vez, lixeira some para
+  quem não pode excluir, link `javascript:` recusado, arquivos com leitura/escrita certas e a pasta
+  `conhecimento` intacta, sem a tela não vê nada; 3 registros de auditoria.
+
+Testes de tela (22/12/2026) com dados reais e **toda escrita interceptada** no navegador: seleção
+com Shift, lote jan–out na planilha e no Fechamento (seção inteira, 365 empresas × 10 meses),
+mapa do ano, ficha, perfil e Legislação (editor aberto e descartado). Nenhuma gravação chegou ao
+banco além do `ultimo_acesso` do login, também bloqueado no teste.

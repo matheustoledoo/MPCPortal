@@ -13,6 +13,7 @@ import {
   Loader2,
   MapPin,
   MessagesSquare,
+  Scale,
   Search,
   Sheet,
   User,
@@ -29,7 +30,7 @@ interface ItemBusca {
   data?: string;
 }
 
-type ResultadoBusca = Partial<Record<'empresas' | 'processos' | 'contabil' | 'posts' | 'pessoas' | 'cidades' | 'agenda', ItemBusca[]>>;
+type ResultadoBusca = Partial<Record<'empresas' | 'processos' | 'contabil' | 'posts' | 'pessoas' | 'cidades' | 'agenda' | 'legislacao', ItemBusca[]>>;
 
 interface Opcao {
   chave: string;
@@ -51,6 +52,7 @@ const GRUPOS: {
   { chave: 'empresas', rotulo: 'Empresas', icone: Building2, href: (i) => `/legalizacao?empresa=${i.id}`, rota: '/legalizacao' },
   { chave: 'processos', rotulo: 'Controle Legalização', icone: ClipboardList, href: (i) => `/controle-legalizacao?processo=${i.id}`, rota: '/controle-legalizacao' },
   { chave: 'contabil', rotulo: 'Contábil', icone: Sheet, href: (i) => `/contabil/empresas/${i.id}`, rota: '/contabil' },
+  { chave: 'legislacao', rotulo: 'Legislação e ajuda', icone: Scale, href: (i) => `/legislacao?item=${i.id}`, rota: '/legislacao' },
   { chave: 'agenda', rotulo: 'Calendário', icone: CalendarDays, href: (i) => `/calendario?data=${i.data ?? ''}`, rota: '/calendario' },
   { chave: 'posts', rotulo: 'Fórum da Meta', icone: MessagesSquare, href: (i) => `/forum/post/${i.id}`, rota: '/forum' },
   { chave: 'pessoas', rotulo: 'Pessoas', icone: User, href: (i) => `/forum/perfil/${i.id}`, rota: '/forum' },

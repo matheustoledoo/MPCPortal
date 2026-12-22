@@ -3,11 +3,12 @@
 import { useEffect, useMemo, useState } from 'react';
 
 import Link from 'next/link';
-import { CheckSquare, Eye, EyeOff, Grid3x3, KanbanSquare, Lock, RefreshCw, Search, Square, X } from 'lucide-react';
+import { CalendarRange, CheckSquare, Eye, EyeOff, Grid3x3, KanbanSquare, Lock, MinusSquare, RefreshCw, Search, Square, X } from 'lucide-react';
 
 import { Anel } from '@/components/contabil/Graficos';
 import { FiltroResponsavel } from '@/components/contabil/FiltroResponsavel';
 import { useContabil } from '@/components/contabil/MesContabil';
+import { DialogoPreencherLote, liberarMesTravado, type GrupoAlvos } from '@/components/contabil/PreencherLote';
 import { usePlanilhasContabil } from '@/components/contabil/useContabil';
 import { CabecalhoPagina } from '@/components/layout/CabecalhoPagina';
 import { Botao, Carregando, Cartao, EstadoErro, EstadoVazio, cn, useAvisos } from '@/components/ui';
@@ -45,7 +46,7 @@ const CABECALHO_COLUNA: Record<ClasseFechamento, string> = {
 
 export function QuadroFechamento({ nome, responsavelInicial }: { nome: string; responsavelInicial: string | null }) {
   // O mês é o do topo do Contábil (o mesmo da planilha): o quadro grava na coluna "Fechamento" daquele mês.
-  const { mes: mesEscolhido, emTrabalho: mesEmTrabalho, mudarMes } = useContabil();
+  const { mes: mesEscolhido, emTrabalho: mesEmTrabalho, mudarMes, admin } = useContabil();
   const { dados, setDados, carregando, erro, recarregar } = usePlanilhasContabil(['fechamento'], { competencia: mesEscolhido, serie: true });
   const { avisar } = useAvisos();
   const matriz = dados.fechamento;
@@ -62,12 +63,27 @@ export function QuadroFechamento({ nome, responsavelInicial }: { nome: string; r
   const [arrastando, setArrastando] = useState<string | null>(null);
   const [sobre, setSobre] = useState<ClasseFechamento | null>(null);
   const [salvando, setSalvando] = useState(false);
+  // "Mudar a etapa em vários meses" (seleção, um cartão ou uma linha do mapa do ano).
+  const [variosMeses, setVariosMeses] = useState<{ grupos: GrupoAlvos[]; titulo: string; intervalo?: [string, string] } | null>(null);
 
   useEffect(() => setSelecao(new Set()), [mes]);
 
   const comp = comps.find((c) => c.chave === mes) ?? null;
   const coluna = matriz?.colunas.find((c) => c.chave === 'fechamento');
   const podeEditar = !!coluna && !coluna.somente_leitura;
+  // Vários meses: vale mesmo com o mês da tela travado (o banco recusa só os travados).
+  const colunasLote = useMemo(() => (matriz ? liberarMesTravado(matriz) : []), [matriz]);
+  const podeVariosMeses = colunasLote.some((c) => c.chave === 'fechamento' && !c.somente_leitura);
+  const nomeEmpresa = (l: LinhaContabil) => String(l.razao_social ?? l.codigo ?? 'Empresa');
+
+  function abrirVariosMeses(lista: LinhaContabil[], intervalo?: [string, string]) {
+    if (!lista.length) return;
+    setVariosMeses({
+      intervalo,
+      titulo: (lista.length === 1 ? `Mudar a etapa em vários meses — ${nomeEmpresa(lista[0])}` : `Mudar a etapa de ${lista.length} empresas em vários meses`),
+      grupos: [{ chave: 'empresas', rotulo: lista.length === 1 ? 'Só esta empresa' : 'Empresas selecionadas', alvos: lista.map((l) => ({ id: l.empresa_id ?? l.id, nome: nomeEmpresa(l) })) }],
+    });
+  }
 
   const termo = normalizar(busca.trim());
   const linhas = useMemo(
@@ -125,15 +141,19 @@ export function QuadroFechamento({ nome, responsavelInicial }: { nome: string; r
       };
     });
     setSalvando(true);
-    const supabase = criarClienteNavegador();
-    const resultados = await Promise.all(
-      alvo.map((id) => supabase.rpc('contabil_salvar', { p_aba: 'fechamento', p_alvo: 'empresa', p_id: id, p_coluna: 'fechamento', p_valor: valor, p_competencia: mesEscolhido })),
-    );
+    // Uma chamada só, para a seção inteira (mesmas regras de cada célula, no banco).
+    const { data, error } = await criarClienteNavegador().rpc('contabil_preencher', {
+      p_aba: 'fechamento',
+      p_competencia: mesEscolhido,
+      p_ids: alvo,
+      p_valores: { fechamento: valor },
+      p_somente_vazias: false,
+    });
     setSalvando(false);
-    const falha = resultados.find((r) => r.error);
-    if (falha?.error) {
+    const erroLote = error?.message ?? (data as { erros?: { erro: string }[] } | null)?.erros?.[0]?.erro;
+    if (erroLote) {
       setDados((d) => ({ ...d, fechamento: antes ?? null }));
-      avisar('erro', falha.error.message);
+      avisar('erro', erroLote);
       return;
     }
     setSelecao(new Set());
@@ -245,6 +265,11 @@ export function QuadroFechamento({ nome, responsavelInicial }: { nome: string; r
                       </button>
                     );
                   })}
+                  {podeVariosMeses && (
+                    <Botao variante="secundario" tamanho="sm" onClick={() => abrirVariosMeses(todas.filter((l) => selecao.has(l.id)))} title="Mudar a etapa dessas empresas num intervalo de meses (ex.: janeiro a outubro)">
+                      <CalendarRange className="h-4 w-4" /> Em vários meses…
+                    </Botao>
+                  )}
                   <button type="button" onClick={() => setSelecao(new Set())} className="ml-auto text-texto-fraco hover:text-texto" aria-label="Limpar seleção">
                     <X className="h-4 w-4" />
                   </button>
@@ -278,7 +303,34 @@ export function QuadroFechamento({ nome, responsavelInicial }: { nome: string; r
                       aria-label={info.rotulo}
                     >
                       <header className="flex items-center justify-between gap-2 px-3 py-2.5">
-                        <span className="text-sm font-semibold text-texto">{info.rotulo}</span>
+                        <span className="flex min-w-0 items-center gap-2">
+                          {podeEditar && itens.length > 0 && (() => {
+                            const marcados = itens.filter((l) => selecao.has(l.id)).length;
+                            const todos = marcados === itens.length;
+                            const Icone = todos ? CheckSquare : marcados ? MinusSquare : Square;
+                            return (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setSelecao((s) => {
+                                    const n = new Set(s);
+                                    for (const l of itens) {
+                                      if (todos) n.delete(l.id);
+                                      else n.add(l.id);
+                                    }
+                                    return n;
+                                  })
+                                }
+                                className={cn('shrink-0 hover:text-marca-700', marcados ? 'text-marca-700' : 'text-texto-fraco')}
+                                aria-label={todos ? `Desmarcar a seção ${info.rotulo}` : `Selecionar a seção ${info.rotulo} inteira`}
+                                title={todos ? 'Desmarcar a seção' : 'Selecionar a seção inteira'}
+                              >
+                                <Icone className="h-4 w-4" />
+                              </button>
+                            );
+                          })()}
+                          <span className="truncate text-sm font-semibold text-texto">{info.rotulo}</span>
+                        </span>
                         <span className={cn('rounded-full px-2 py-0.5 text-xs font-semibold tabular-nums', info.selo)}>{itens.length}</span>
                       </header>
                       <ul className="flex-1 space-y-2 overflow-y-auto px-2 pb-2">
@@ -299,6 +351,7 @@ export function QuadroFechamento({ nome, responsavelInicial }: { nome: string; r
                               })
                             }
                             aoArrastar={(ativo) => setArrastando(ativo ? l.id : null)}
+                            aoVariosMeses={podeVariosMeses ? () => abrirVariosMeses([l]) : undefined}
                           />
                         ))}
                       </ul>
@@ -308,9 +361,35 @@ export function QuadroFechamento({ nome, responsavelInicial }: { nome: string; r
               </div>
             </>
           ) : (
-            <MapaDoAno linhas={linhas} comps={comps} atual={comp?.chave ?? null} aoEscolherMes={(c) => { setMes(c); setVista('quadro'); }} />
+            <MapaDoAno
+              linhas={linhas}
+              comps={comps}
+              atual={comp?.chave ?? null}
+              aoEscolherMes={(c) => { setMes(c); setVista('quadro'); }}
+              aoVariosMeses={podeVariosMeses ? (l, m) => abrirVariosMeses([l], m ? [m, m] : undefined) : undefined}
+            />
           )}
         </div>
+      )}
+
+      {variosMeses && matriz && (
+        <DialogoPreencherLote
+          aberto
+          aoFechar={() => setVariosMeses(null)}
+          abaId="fechamento"
+          colunas={colunasLote}
+          grupos={variosMeses.grupos}
+          admin={admin}
+          titulo={variosMeses.titulo}
+          intervaloInicial={variosMeses.intervalo}
+          colunasIniciais={['fechamento']}
+          somenteColunas={['fechamento']}
+          aoConcluir={(r) => {
+            setSelecao(new Set());
+            void recarregar();
+            if (r.alteradas > 0) avisar('sucesso', `Etapa mudada em ${r.alteradas.toLocaleString('pt-BR')} ${r.alteradas === 1 ? 'mês' : 'meses de empresa'}.`);
+          }}
+        />
       )}
     </>
   );
@@ -328,6 +407,7 @@ function CartaoEmpresa({
   podeEditar,
   aoSelecionar,
   aoArrastar,
+  aoVariosMeses,
 }: {
   linha: LinhaContabil;
   valor: string;
@@ -335,6 +415,7 @@ function CartaoEmpresa({
   podeEditar: boolean;
   aoSelecionar: () => void;
   aoArrastar: (ativo: boolean) => void;
+  aoVariosMeses?: () => void;
 }) {
   const cat = categoriaDe(linha.categoria);
   const trib = String(linha.dados.tributacao ?? '');
@@ -363,9 +444,22 @@ function CartaoEmpresa({
           </button>
         )}
         <div className="min-w-0 flex-1">
-          <Link href={`/contabil/empresas/${linha.empresa_id}`} className="line-clamp-2 text-[13px] font-medium leading-snug text-texto hover:text-marca-700" title="Abrir a ficha da empresa">
-            {linha.razao_social}
-          </Link>
+          <div className="flex items-start gap-1">
+            <Link href={`/contabil/empresas/${linha.empresa_id}`} className="line-clamp-2 min-w-0 flex-1 text-[13px] font-medium leading-snug text-texto hover:text-marca-700" title="Abrir a ficha da empresa">
+              {linha.razao_social}
+            </Link>
+            {aoVariosMeses && (
+              <button
+                type="button"
+                onClick={aoVariosMeses}
+                className="shrink-0 rounded p-0.5 text-texto-fraco opacity-0 transition hover:bg-marca-50 hover:text-marca-700 focus:opacity-100 group-hover:opacity-100"
+                aria-label={`Mudar a etapa de ${linha.razao_social ?? 'empresa'} em vários meses`}
+                title="Mudar a etapa em vários meses"
+              >
+                <CalendarRange className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
           <div className="mt-1.5 flex flex-wrap items-center gap-1">
             {linha.codigo && <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-texto-suave">#{linha.codigo}</span>}
             {trib && <span className="rounded bg-info-suave px-1.5 py-0.5 text-[10px] font-semibold text-info">{trib}</span>}
@@ -384,11 +478,13 @@ function MapaDoAno({
   comps,
   atual,
   aoEscolherMes,
+  aoVariosMeses,
 }: {
   linhas: LinhaContabil[];
   comps: ReturnType<typeof competencias>;
   atual: string | null;
   aoEscolherMes: (chave: string) => void;
+  aoVariosMeses?: (l: LinhaContabil, mes?: string) => void;
 }) {
   const [ordem, setOrdem] = useState<'nome' | 'abertos'>('abertos');
   const lista = useMemo(() => {
@@ -444,15 +540,33 @@ function MapaDoAno({
             {lista.map(({ l, abertos }) => (
               <tr key={l.id} className="hover:bg-superficie">
                 <td className="sticky left-0 max-w-72 truncate border-b border-borda bg-white px-4 py-1.5">
+                  {aoVariosMeses && (
+                    <button
+                      type="button"
+                      onClick={() => aoVariosMeses(l)}
+                      className="mr-1.5 rounded p-0.5 align-middle text-texto-fraco hover:bg-marca-50 hover:text-marca-700"
+                      aria-label={`Mudar a etapa de ${l.razao_social ?? 'empresa'} em vários meses`}
+                      title="Mudar a etapa em vários meses"
+                    >
+                      <CalendarRange className="h-3.5 w-3.5" />
+                    </button>
+                  )}
                   <Link href={`/contabil/empresas/${l.empresa_id}`} className="font-medium text-texto hover:text-marca-700">{l.razao_social}</Link>
                   {l.responsavel && <span className="ml-2 text-[10px] text-texto-fraco">{l.responsavel}</span>}
                 </td>
                 {comps.map((c) => {
                   const v = String(l.dados[c.chave] ?? '');
                   const k = classificarFechamento(v);
+                  const celula = <div className={cn('mx-auto h-5 w-full min-w-6 max-w-10 rounded', cor[k], c.chave === atual && 'ring-2 ring-marca-300 ring-offset-1')} />;
                   return (
                     <td key={c.chave} className="border-b border-borda px-0.5 py-1.5">
-                      <div className={cn('mx-auto h-5 w-full min-w-6 max-w-10 rounded', cor[k], c.chave === atual && 'ring-2 ring-marca-300 ring-offset-1')} title={`${c.rotuloCurto}: ${v || 'sem marcação'}`} />
+                      {aoVariosMeses ? (
+                        <button type="button" onClick={() => aoVariosMeses(l, `${c.ano}-${String(c.mes).padStart(2, '0')}`)} className="block w-full" title={`${c.rotuloCurto}: ${v || 'sem marcação'} — clique para mudar vários meses`}>
+                          {celula}
+                        </button>
+                      ) : (
+                        <div title={`${c.rotuloCurto}: ${v || 'sem marcação'}`}>{celula}</div>
+                      )}
                     </td>
                   );
                 })}

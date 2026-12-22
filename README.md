@@ -42,6 +42,7 @@ Módulos prontos: Legalização e Contábil. A arquitetura já está preparada p
 - [Atribuições](#atribuições-quem-faz-o-quê-e-até-quando)
 - [Módulos novos (nov/2026)](#módulos-novos-nov2026)
 - [Monitoramento (só administrador)](#monitoramento-só-administrador)
+- [Novidades de dezembro/2026](#novidades-de-dezembro2026)
 - [Testes](#testes)
 - [Importação das planilhas](#importação-das-planilhas)
 - [Usuários e acessos](#usuários-e-acessos)
@@ -638,6 +639,30 @@ uma vez as empresas da lista (respeitando a busca digitada), com a situação e 
 escolhidos. Pede confirmação, mostra o progresso e lista as que falharam — usa a mesma RPC do
 botão Incluir de cada linha (`contabil_incluir_empresa`).
 
+### Preencher em lote (vários meses e várias empresas)
+
+Na **Planilha Contábil** dá para marcar linhas (caixa à esquerda de cada linha, **Shift + clique**
+marca o intervalo, a caixa do cabeçalho marca todas as da tela) e usar **Preencher em lote** — ou o
+botão de mesmo nome na barra, que também oferece "todas as filtradas na tela". Na ficha de uma
+empresa, **Preencher vários meses de uma vez** faz o mesmo só para ela.
+
+O diálogo pede, em ordem: empresas, colunas (várias do mesmo tipo, com "Marcar o grupo" — ex.: todas
+as conciliações), valor (as opções da coluna, um valor personalizado digitado ou "deixar em branco"),
+meses (de/até, com atalhos "janeiro até este mês", "ano inteiro"…) e o que fazer se a célula já tiver
+valor (substituir ou só preencher as vazias). Antes de gravar mostra quantas células serão tocadas;
+depois, quantas mudaram, quantas já estavam iguais, quantas foram mantidas e o que foi recusado
+(mês travado, coluna sem permissão). Colunas por trimestre ou por ano gravam uma vez por
+trimestre/ano do intervalo. O administrador do Contábil pode incluir o valor personalizado nas
+opções da coluna.
+
+No **Fechamento mensal**: a caixa no título de cada seção seleciona a seção inteira; a barra de
+seleção move todas para outra etapa no mês (agora numa chamada só) e tem **Em vários meses…** para
+mudar a etapa num intervalo (ex.: janeiro a outubro). Cada cartão e cada linha do **Mapa do ano**
+têm o mesmo atalho para uma empresa só (clicar num mês do mapa já abre o diálogo naquele mês).
+
+Tudo passa pela RPC `contabil_preencher` (migration 0039): as mesmas regras de cada célula —
+acesso às empresas, colunas só leitura, senhas, meses travados — e a auditoria de cada célula.
+
 ---
 
 ## Monitoramento (só administrador)
@@ -679,10 +704,40 @@ Usuários. Detalhes e LGPD em [`docs/SEGURANCA.md`](docs/SEGURANCA.md#10-monitor
 
 ---
 
+## Novidades de dezembro/2026
+
+### Legislação e ajuda (`/legislacao`, menu Apoio) — migrations 0041 e 0042
+
+Central de consulta da equipe: leis, LC, decretos, IN, soluções de consulta, convênios, normas
+contábeis, manuais, orientações internas e modelos. Cada item tem título, tipo, número, datas,
+esfera/UF/município, órgão, situação (vigente, alterada, revogada…), ementa, **texto** (colado),
+**nota da equipe** ("como aplicamos aqui"), **link oficial**, áreas, assuntos e **arquivos** —
+PDF, Word, Excel, imagens e vídeo, enviados pelo botão, arrastando ou **colando um print com
+Ctrl+V** (no editor e na ficha). Busca sem acento em tudo, inclusive no texto completo (vai ao
+banco), filtros por tipo, esfera, UF, situação, área e assunto, **Meus salvos**, itens **fixados**
+pela equipe, "procurar no texto" com destaque, copiar citação/link e **lixeira** com restauração
+(nada é apagado de vez). Também aparece na busca global (Ctrl+K).
+
+O portal guarda o que for cadastrado e **não confere a norma**: a situação é informada por quem
+cadastra, e a tela lembra de conferir a redação vigente na fonte oficial.
+
+Permissões: `tela.legislacao` (ver), `dados.legislacao.editar` (cadastrar e enviar arquivos),
+`dados.legislacao.excluir` (lixeira). Quem já via, escrevia ou excluía na Central de conhecimento
+recebeu o equivalente; o administrador ajusta em Usuários.
+
+### Meu perfil (`/perfil`) — migration 0040
+
+Foto (reduzida no navegador antes de subir, bucket privado `portal`), nome, cargo, @apelido, sobre
+você, cor da capa, telefone, WhatsApp (com "usar o mesmo do telefone"), ramal e aniversário (só dia
+e mês). A foto aparece no topo, no rodapé do menu e no Fórum; os contatos aparecem no perfil do
+Fórum. Função, área e situação continuam só com o administrador.
+
+---
+
 ## Testes
 
 ```bash
-npm test          # calculadoras, ganho de capital, prazos, painel do Contábil e monitoramento: 73 casos com valores conhecidos
+npm test          # calculadoras, ganho de capital, prazos, painel do Contábil, monitoramento, lote do Contábil e legislação: 83 casos com valores conhecidos
 npm run typecheck
 npm run lint
 npm run build

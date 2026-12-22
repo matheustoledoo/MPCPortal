@@ -14,15 +14,10 @@ export default async function PaginaPerfil() {
 
   return (
     <>
-      <CabecalhoPagina titulo="Meu perfil" descricao="Seus dados de acesso ao PortalMPC." />
+      <CabecalhoPagina titulo="Meu perfil" descricao="Sua foto, seus contatos e seus dados de acesso ao PortalMPC." />
 
-      <div className="grid max-w-4xl gap-4 p-5 sm:p-7 lg:grid-cols-2">
-        <Cartao>
-          <CabecalhoCartao titulo="Dados pessoais" descricao="Nome e telefone podem ser editados por você." />
-          <div className="p-5">
-            <FormularioPerfil perfil={perfil} />
-          </div>
-        </Cartao>
+      <div className="grid max-w-6xl gap-4 p-5 sm:p-7 lg:grid-cols-[minmax(0,1fr)_340px]">
+        <FormularioPerfil perfil={perfil} />
 
         <div className="space-y-4">
           <Cartao>
@@ -73,7 +68,7 @@ function Item({ rotulo, valor }: { rotulo: string; valor: React.ReactNode }) {
   return (
     <div className="flex items-center justify-between gap-4 px-5 py-3">
       <dt className="text-sm text-texto-suave">{rotulo}</dt>
-      <dd className="text-sm font-medium text-texto">{valor}</dd>
+      <dd className="min-w-0 truncate text-sm font-medium text-texto">{valor}</dd>
     </div>
   );
 }

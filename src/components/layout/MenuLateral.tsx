@@ -35,6 +35,7 @@ import {
   UserCircle,
   Users,
   X,
+  Scale,
 } from 'lucide-react';
 
 import { MarcaMPC } from '@/components/MarcaMPC';
@@ -42,6 +43,7 @@ import { Selo, cn } from '@/components/ui';
 import { criarClienteNavegador } from '@/lib/supabase/client';
 import { PERMISSOES, pode, rotuloArea, rotuloRole } from '@/lib/permissoes';
 import { encerrarAtividade } from '@/lib/rastreamento';
+import { FotoPessoa } from '@/components/perfil/FotoPessoa';
 import type { PerfilComPermissoes } from '@/types/banco';
 
 interface ItemMenu {
@@ -89,6 +91,7 @@ const ITENS: ItemMenu[] = [
 
   { rotulo: 'Aprendizagem e procedimentos', href: '/conhecimento', icone: BookOpen, grupo: 'apoio', permissao: PERMISSOES.telaConhecimento },
   { rotulo: 'Ferramentas', href: '/ferramentas', icone: Wrench, grupo: 'apoio', permissao: PERMISSOES.telaFerramentas },
+  { rotulo: 'Legislação e ajuda', href: '/legislacao', icone: Scale, grupo: 'apoio', permissao: PERMISSOES.telaLegislacao },
 
   { rotulo: 'Usuários', href: '/usuarios', icone: Users, grupo: 'administracao', permissao: PERMISSOES.gerenciarUsuarios },
   { rotulo: 'Auditoria', href: '/auditoria', icone: ScrollText, grupo: 'administracao', permissao: PERMISSOES.telaAuditoria },
@@ -330,20 +333,11 @@ function RodapeMenu({ perfil, recolhido }: { perfil: PerfilComPermissoes; recolh
     window.location.assign('/login');
   }
 
-  const iniciais = perfil.nome
-    .split(' ')
-    .filter(Boolean)
-    .slice(0, 2)
-    .map((parte) => parte[0]?.toUpperCase() ?? '')
-    .join('');
-
   return (
     <div className="shrink-0 border-t border-borda p-3">
       {!recolhido && (
-        <div className="mb-2 flex items-center gap-3 rounded-lg px-2 py-2">
-          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-marca-100 text-xs font-semibold text-marca-800">
-            {iniciais || '?'}
-          </div>
+        <Link href="/perfil" className="mb-2 flex items-center gap-3 rounded-lg px-2 py-2 transition-colors hover:bg-superficie" title="Meu perfil">
+          <FotoPessoa pessoa={perfil} semFoto="marca" />
           <div className="min-w-0 flex-1">
             <p className="truncate text-sm font-medium text-texto">{perfil.nome}</p>
             <p className="flex items-center gap-1 truncate text-xs text-texto-fraco">
@@ -351,7 +345,7 @@ function RodapeMenu({ perfil, recolhido }: { perfil: PerfilComPermissoes; recolh
               {rotuloRole(perfil.role)} · {rotuloArea(perfil.area)}
             </p>
           </div>
-        </div>
+        </Link>
       )}
 
       <button

@@ -16,6 +16,7 @@ import {
   HandCoins,
   IdCard,
   KeyRound,
+  ListChecks,
   Package,
   Palette,
   Sheet,
@@ -44,6 +45,7 @@ import { EditorEstrutura } from '@/components/contabil/EditorEstrutura';
 import { GradeContabil, type FiltrosColuna } from '@/components/contabil/GradeContabil';
 import { ImportarContabil } from '@/components/contabil/ImportarContabil';
 import { useContabil } from '@/components/contabil/MesContabil';
+import { DialogoPreencherLote, colunasParaLote, liberarMesTravado, type GrupoAlvos } from '@/components/contabil/PreencherLote';
 import {
   AreaTexto,
   Botao,
@@ -81,6 +83,7 @@ import {
   type ValorCelula,
 } from '@/lib/contabil';
 import { calcularFormula, ehFormula, recalcularDependentes } from '@/lib/contabil-formulas';
+import type { ResultadoLote } from '@/lib/contabil-lote';
 import { rotuloMes, rotuloPeriodo } from '@/lib/contabil-mes';
 import { criarClienteNavegador } from '@/lib/supabase/client';
 import type { BlocoConteudo } from '@/types/banco';
@@ -181,6 +184,12 @@ export function ContabilApp({
   const [excluir, setExcluir] = useState<LinhaContabil | null>(null);
   const [excluindo, setExcluindo] = useState(false);
 
+  // Preencher em lote: linhas marcadas na grade e o diálogo aberto.
+  const [selecao, setSelecao] = useState<Set<string>>(new Set());
+  const ultimaMarcada = useRef<string | null>(null);
+  const [lote, setLote] = useState<{ grupos: GrupoAlvos[]; titulo?: string } | null>(null);
+  const loteGravou = useRef(false);
+
   const aba = abas.find((a) => a.id === abaId) ?? null;
   const chaveMes = (id: string) => `${id}|${mes}`;
   const planilha = abaId ? planilhas[chaveMes(abaId)] : undefined;
@@ -269,6 +278,8 @@ export function ContabilApp({
 
   function trocarAba(id: string) {
     setAbaId(id);
+    setSelecao(new Set());
+    ultimaMarcada.current = null;
     setOrdenacao(null);
     setLinhaAberta(null);
     setMenuColunas(false);
@@ -337,6 +348,7 @@ export function ContabilApp({
   }, [planilha]);
 
   const linhaSelecionada = planilha?.linhas.find((l) => l.id === linhaAberta) ?? null;
+  const podeLote = !!planilha && !!aba && aba.tipo !== 'referencia' && (acesso.admin || acesso.pode_editar) && colunasParaLote(liberarMesTravado(planilha)).length > 0;
   const filtrosAtivos = categorias.length + (responsavel ? 1 : 0) + Object.values(filtrosAba).filter((v) => v.length).length + (busca ? 1 : 0);
 
   /* --------------------------------------------------------- ações */
@@ -502,6 +514,86 @@ export function ContabilApp({
       setPlanilhas({});
       void contarPendencias();
     } else void carregar(aba.id, true);
+  }
+
+  /* ------------------------------------------------- preencher em lote */
+
+  const nomeDaLinha = (l: LinhaContabil) => String(l.razao_social ?? l.dados.razao_social ?? l.dados.empresa ?? 'Linha');
+  const alvoLote = (l: LinhaContabil) => (aba ? { id: alvoDe(aba, l).id, nome: nomeDaLinha(l) } : { id: l.id, nome: nomeDaLinha(l) });
+
+  const marcarLinha = useCallback(
+    (linha: LinhaContabil, intervalo: boolean) => {
+      setSelecao((atual) => {
+        const nova = new Set(atual);
+        const ultima = ultimaMarcada.current;
+        if (intervalo && ultima && ultima !== linha.id) {
+          const a = linhas.findIndex((l) => l.id === ultima);
+          const b = linhas.findIndex((l) => l.id === linha.id);
+          if (a >= 0 && b >= 0) {
+            const marcar = !atual.has(linha.id);
+            for (const l of linhas.slice(Math.min(a, b), Math.max(a, b) + 1)) {
+              if (marcar) nova.add(l.id);
+              else nova.delete(l.id);
+            }
+            ultimaMarcada.current = linha.id;
+            return nova;
+          }
+        }
+        if (nova.has(linha.id)) nova.delete(linha.id);
+        else nova.add(linha.id);
+        ultimaMarcada.current = linha.id;
+        return nova;
+      });
+    },
+    [linhas],
+  );
+
+  const marcarTodas = useCallback(
+    (marcar: boolean) =>
+      setSelecao((atual) => {
+        const nova = new Set(atual);
+        for (const l of linhas) {
+          if (marcar) nova.add(l.id);
+          else nova.delete(l.id);
+        }
+        return nova;
+      }),
+    [linhas],
+  );
+
+  function abrirLote(somente?: LinhaContabil) {
+    if (!planilha) return;
+    if (somente) {
+      setLote({ titulo: `Preencher vários meses — ${nomeDaLinha(somente)}`, grupos: [{ chave: 'linha', rotulo: 'Só esta empresa', alvos: [alvoLote(somente)] }] });
+      return;
+    }
+    const marcadas = planilha.linhas.filter((l) => selecao.has(l.id));
+    const grupos: GrupoAlvos[] = [];
+    if (marcadas.length) grupos.push({ chave: 'selecao', rotulo: 'Linhas marcadas', alvos: marcadas.map(alvoLote) });
+    grupos.push({ chave: 'filtradas', rotulo: linhas.length === planilha.linhas.length ? 'Todas as linhas da aba' : 'Todas as filtradas na tela', alvos: linhas.map(alvoLote) });
+    setLote({ grupos });
+  }
+
+  /** Fórmulas da mesma linha que usam as colunas preenchidas (só nos meses em que o banco avisou que há fórmula). */
+  async function recalcularDepoisDoLote(r: ResultadoLote, ids: string[], colunas: string[]) {
+    if (!aba || !r.formulasEm.length) return;
+    for (const comp of r.formulasEm) {
+      const { data } = await supabase.rpc('contabil_planilha', { p_aba: aba.id, p_competencia: comp });
+      const pl = data as PlanilhaContabil | null;
+      if (!pl) continue;
+      const itens: { alvo: string; id: string; dados: Record<string, { f: string; v: ValorCelula }> }[] = [];
+      for (const l of pl.linhas) {
+        const alvo = alvoDe(aba, l);
+        if (!ids.includes(alvo.id) && !ids.includes(l.id)) continue;
+        const mudadas = new Map<string, { f: string; v: ValorCelula }>();
+        for (const chave of colunas) for (const d of recalcularDependentes(l, pl.colunas, chave)) mudadas.set(d.chave, { f: d.f, v: d.v });
+        if (mudadas.size) itens.push({ alvo: alvo.alvo, id: alvo.id, dados: Object.fromEntries(mudadas) });
+      }
+      if (itens.length) {
+        const res = await supabase.rpc('contabil_salvar_lote', { p_aba: aba.id, p_competencia: comp, p_itens: itens });
+        if (res.error) avisar('alerta', `Os valores foram gravados, mas as fórmulas que dependem deles em ${rotuloMes(comp)} não: ${res.error.message}`);
+      }
+    }
   }
 
   async function exportar() {
@@ -672,6 +764,11 @@ export function ContabilApp({
                 />
                 Confirmar cada edição
               </label>
+              {podeLote && (
+                <Botao variante="secundario" tamanho="sm" onClick={() => abrirLote()} title="O mesmo valor em várias empresas, colunas e meses de uma vez">
+                  <ListChecks className="h-4 w-4" /> Preencher em lote
+                </Botao>
+              )}
               {(acesso.admin || acesso.pode_exportar) && (
                 <Botao variante="secundario" tamanho="sm" onClick={() => void exportar()} disabled={!linhas.length} title={`Exporta a aba de ${rotuloMes(mes)} (o que está filtrado na tela)`}>
                   <Download className="h-4 w-4" /> Exportar
@@ -736,6 +833,24 @@ export function ContabilApp({
             </div>
           )}
 
+          {podeLote && selecao.size > 0 && (
+            <div className="sem-impressao flex flex-wrap items-center gap-2 border-b border-marca-200 bg-marca-50 px-3 py-1.5 text-xs text-marca-900 sm:px-5">
+              <strong className="tabular-nums">{selecao.size}</strong> {selecao.size === 1 ? 'linha marcada' : 'linhas marcadas'}
+              <Botao tamanho="sm" onClick={() => abrirLote()}>
+                <ListChecks className="h-4 w-4" /> Preencher em lote
+              </Botao>
+              {linhas.some((l) => !selecao.has(l.id)) && (
+                <button type="button" onClick={() => marcarTodas(true)} className="font-medium text-marca-700 hover:underline">
+                  Marcar as {linhas.length} da tela
+                </button>
+              )}
+              <button type="button" onClick={() => setSelecao(new Set())} className="font-medium text-marca-700 hover:underline">
+                Limpar seleção
+              </button>
+              <span className="ml-auto hidden text-marca-800/70 md:inline">Dica: Shift + clique marca o intervalo entre duas linhas.</span>
+            </div>
+          )}
+
           {/* Planilha */}
           <div className="flex flex-col" style={{ height: 'calc(100dvh - 15rem)', minHeight: 420 }}>
             {erro ? (
@@ -759,6 +874,9 @@ export function ContabilApp({
                 }}
                 aoRevelar={revelar}
                 linhaEmDestaque={destaque}
+                selecao={podeLote ? selecao : undefined}
+                aoSelecionar={podeLote ? marcarLinha : undefined}
+                aoSelecionarTodas={podeLote ? marcarTodas : undefined}
               />
             )}
           </div>
@@ -791,6 +909,7 @@ export function ContabilApp({
           aoRevelar={revelar}
           aoAnotar={anotar}
           aoMudarCategoria={mudarCategoria}
+          aoPreencherVarios={podeLote ? () => abrirLote(linhaSelecionada ?? undefined) : undefined}
           aoExcluir={
             (aba.tipo === 'matriz' && acesso.admin) || (aba.tipo === 'lista' && (acesso.admin || acesso.pode_excluir))
               ? () => setExcluir(linhaSelecionada)
@@ -861,6 +980,31 @@ export function ContabilApp({
             setPlanilhas({});
             setOcultas({});
             router.refresh();
+          }}
+        />
+      )}
+
+      {lote && planilha && aba && (
+        <DialogoPreencherLote
+          aberto
+          aoFechar={() => {
+            setLote(null);
+            // Outros meses também mudaram: ao fechar, tudo volta do banco
+            // (com o diálogo aberto, recarregar desmontaria o resultado).
+            if (loteGravou.current) {
+              loteGravou.current = false;
+              setPlanilhas({});
+            }
+          }}
+          abaId={aba.id}
+          colunas={liberarMesTravado(planilha)}
+          grupos={lote.grupos}
+          admin={acesso.admin}
+          titulo={lote.titulo}
+          aoConcluir={(r, ids, colunas) => {
+            if (r.alteradas > 0) loteGravou.current = true;
+            if (r.alteradas > 0) avisar('sucesso', `${r.alteradas.toLocaleString('pt-BR')} ${r.alteradas === 1 ? 'célula preenchida' : 'células preenchidas'}.`);
+            void recalcularDepoisDoLote(r, ids, colunas);
           }}
         />
       )}
@@ -954,12 +1098,14 @@ function PainelLinha({
   aoRevelar,
   aoAnotar,
   aoMudarCategoria,
+  aoPreencherVarios,
   aoExcluir,
 }: {
   aba: AbaContabil;
   planilha: PlanilhaContabil;
   linha: LinhaContabil;
   podeLegalizacao: boolean;
+  aoPreencherVarios?: () => void;
   aoFechar: () => void;
   aoSalvar: (l: LinhaContabil, c: ColunaContabil, v: ValorCelula) => Promise<boolean>;
   aoRevelar: (l: LinhaContabil, c: ColunaContabil) => Promise<string | null>;
@@ -1043,6 +1189,16 @@ function PainelLinha({
               )}
               {leg && <span className="text-xs text-texto-suave">Legalização: {leg.situacao === 'ativa' ? 'ativa' : 'inativa'}{leg.tributacao ? ` · ${leg.tributacao}` : ''}{leg.status ? ` · ${leg.status}` : ''}</span>}
             </div>
+          )}
+          {aoPreencherVarios && (
+            <button
+              type="button"
+              onClick={aoPreencherVarios}
+              className="mt-3 inline-flex items-center gap-1.5 rounded-lg border border-marca-200 bg-white px-2.5 py-1.5 text-xs font-medium text-marca-800 hover:bg-marca-50"
+              title="Ex.: OK nas conciliações de janeiro a outubro desta empresa, de uma vez"
+            >
+              <ListChecks className="h-3.5 w-3.5" /> Preencher vários meses de uma vez
+            </button>
           )}
           {divergencia && (
             <p className="mt-2 flex items-start gap-2 rounded-lg bg-alerta-suave px-3 py-2 text-xs text-texto">
