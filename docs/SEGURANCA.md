@@ -676,3 +676,76 @@ Testes de tela (22/12/2026) com dados reais e **toda escrita interceptada** no n
 com Shift, lote jan–out na planilha e no Fechamento (seção inteira, 365 empresas × 10 meses),
 mapa do ano, ficha, perfil e Legislação (editor aberto e descartado). Nenhuma gravação chegou ao
 banco além do `ultimo_acesso` do login, também bloqueado no teste.
+
+---
+
+## 12. Comercial (dezembro/2026 — migrations 0043 e 0044)
+
+### 12.1 Quem vê e quem grava
+
+| Dado | Ler | Gravar |
+|---|---|---|
+| Preços, kits, textos, questionários, pacotes de CNAE | `tela.comercial` | `dados.comercial.tabelas`; **sem DELETE** |
+| Metas | `tela.comercial` | só administrador |
+| Simulações, planejamentos, diagnósticos | `tela.comercial` (na lixeira: só `dados.comercial.excluir`) | `dados.comercial.editar`; lixeira: `dados.comercial.excluir`; **sem DELETE** |
+| `comercial_propostas` | idem; as **restritas**, só administrador | idem; a situação, só pelas funções |
+| `comercial_proposta_eventos` | quem vê a proposta | ninguém pela API (só as funções) |
+| Carteira (`comercial_carteira()`) | só administrador (`is_admin()`), na página e no banco | não grava |
+| Arquivos `comercial/<proposta>/…` | quem vê a proposta | quem vê a proposta e tem `dados.comercial.editar` |
+
+- Nenhuma das quatro permissões é concedida por padrão. `admin.comercial.carteira` não está no
+  catálogo: não pode ser marcada para ninguém na tela de Usuários.
+- **O honorário atual do cliente continua confidencial.** Ele aparece só na Carteira e no aviso da
+  proposta de reajuste, ambos lidos com a sessão de um administrador. A proposta de reajuste nasce
+  **restrita**, não copia o honorário de hoje e só pode ficar com um administrador como responsável.
+- **Implantar não aumenta o poder de ninguém.** `comercial_implantar` roda com a permissão de quem
+  clicou (sem `SECURITY DEFINER`): sem a permissão de criar empresa, processo, tarefa ou de incluir
+  no Contábil, aquela parte é recusada e nada é gravado. O honorário na Planilha ADM só entra pela
+  mão de um administrador, e a proposta registra apenas que foi gravado, sem o valor.
+- **Receita do Contábil** (`comercial_faturamento`): só responde a quem também enxerga a coluna
+  Faturamento no Contábil; para os demais devolve `permitido: false`.
+- **Situação protegida.** `update` direto em situação, versão, datas de envio e resposta, motivo ou
+  implantação é recusado por gatilho; proposta encerrada só aceita nota interna, vínculos e anexos.
+- **Falha isolada.** Os gatilhos que ligam Prospecção e Comercial registram aviso e deixam a outra
+  tela gravar: um erro no Comercial não derruba a Prospecção.
+- Objetos que já existiam e foram estendidos, sem mudar os ramos antigos: `agenda_rotulo_modulo`,
+  `agenda_concluir`, `busca_global`, `arquivo_acesso`, uma política **a mais** de leitura em
+  `ferramentas_tabelas` (quem tem o Comercial lê as alíquotas) e um gatilho em
+  `prospeccao_atividades`.
+
+### 12.2 O que não está no repositório
+
+O repositório é público. Preços, honorários, textos do escritório, questionário e pacotes de CNAE
+ficam só no banco e em arquivos ignorados pelo Git (`data/planilhas/`, `data/comercial/`,
+`supabase/seed/comercial/`). Testes e exemplos usam valores inventados.
+
+### 12.3 Consulta externa
+
+O botão "Preencher com os dados da Receita" envia **apenas o CNPJ digitado** à BrasilAPI, quando a
+pessoa clica (a mesma consulta já usada em Ganho de capital). Mensagens de WhatsApp e e-mail abrem no
+aplicativo da pessoa: o portal não envia nada sozinho. Os documentos são montados no navegador, com
+todo texto digitado escapado antes de virar HTML.
+
+### 12.4 Testes executados (24/12/2026)
+
+`supabase/testes/comercial.sql`, no banco de produção, em transação desfeita (resultado no cabeçalho
+do arquivo). As contagens das tabelas envolvidas ficaram idênticas antes e depois.
+
+| Situação | Resultado |
+|---|---|
+| Sem `tela.comercial` | não vê serviço, proposta nem painel; não cria |
+| Só leitura | não cria proposta, não altera preço |
+| Mudar a situação por `update` | recusado |
+| Retorno no passado, recusa sem motivo, alterar proposta encerrada | recusados |
+| Implantar sem permissão da Legalização, do Contábil ou de ADM | recusado em cada módulo |
+| Implantar duas vezes | não repete empresa nem integração |
+| Proposta restrita | invisível para quem não é administrador, inclusive o arquivo anexado |
+| Carteira e faturamento sem acesso | recusados |
+| Excluir o lead | a proposta continua, sem o vínculo |
+
+Avisos do Supabase depois das migrations: nenhum tipo novo. As 9 funções `SECURITY DEFINER` do
+Comercial liberadas para `authenticated` conferem a permissão por dentro, antes de ler ou gravar.
+
+Testes de tela com dados reais e **toda escrita bloqueada** (no navegador e no servidor): as telas do
+Comercial, as telas do portal que ganharam ligação com ele e 13 telas em 390 px, sem erro no
+navegador e sem gravação no banco (fora a sessão do login).

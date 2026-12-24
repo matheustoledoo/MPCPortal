@@ -129,6 +129,9 @@ Busca global (Ctrl+K) ───────────────────�
 Tarefas · Processos · Prospecção · Integração · Atribuições · validades da empresa
         └──(gatilho → agenda_publicar)──▶ calendario_eventos ──▶ Calendário · Início · sino
 Calendário ("Abrir em…" / concluir) ──(link · agenda_concluir)──▶ o registro de origem
+Prospecção · Planilha · Ficha do Contábil ──(?lead= / ?empresa=)──▶ proposta, simulador, planejamento, diagnóstico
+Simulador · Planejamento · Diagnóstico ──(?simulacao= / ?planejamento= / ?diagnostico=)──▶ nova proposta
+Proposta aceita ──(comercial_implantar)──▶ Legalização · Contábil · Processos · Integração · Tarefas · ADM
 ```
 
 ### Serviços centrais (um só de cada)
@@ -139,7 +142,7 @@ Calendário ("Abrir em…" / concluir) ──(link · agenda_concluir)──▶ 
 | **Notificações** | `notificar()` + `sincronizar_minhas_notificacoes()` | gatilhos de todos os módulos |
 | **Permissões** | `permissoes_catalogo` + `tem_permissao()` · `src/lib/permissoes.ts` | RLS, menu e guardas de página |
 | **Opções** | `legalizacao_opcoes` + `opcoes_grupos` · `useOpcoes` / `CampoOpcoes` | todo campo de seleção |
-| **Arquivos** | bucket privado `arquivos` + `arquivo_acesso()` · `src/lib/arquivos.ts` | chat, tarefas, conhecimento, empresas |
+| **Arquivos** | bucket privado `arquivos` + `arquivo_acesso()` · `src/lib/arquivos.ts` | chat, tarefas, conhecimento, empresas, legislação, propostas |
 | **Auditoria** | gatilho `registrar_auditoria()` | tabelas de negócio |
 | **Histórico da empresa** | `empresa_movimentacoes` (só inserção) | planilha e painel da empresa |
 
@@ -255,6 +258,43 @@ Fechamento mensal (seção, cartão, mapa) ──────┤
 `src/lib/contabil-lote.ts` (testado) faz o plano e soma os resultados; se o banco avisar que há
 fórmulas nas linhas tocadas, a tela recalcula as dependentes daquele mês e grava com
 `contabil_salvar_lote`.
+
+### Comercial: tabela no banco, conta no navegador, regra no banco
+
+```
+comercial_servicos + comercial_precos + comercial_kits          ferramentas_tabelas (alíquotas)
+              │ montarItens()                                          │ simular() · planejar
+              ▼                                                        ▼
+        Editor da proposta ◀──────── anexa ──────── Simulador · Planejamento · Diagnóstico
+              │ insert / update (RLS)                                  │ insert / update (RLS)
+              ▼                                                        ▼
+        comercial_propostas ── gatilhos ──▶ totais, código, agenda, histórico do lead, auditoria
+              │ enviar · contato · retorno · aceitar · recusar · situação (RPCs)
+              ▼
+        comercial_proposta_eventos (cópia do que foi enviado; ninguém altera)
+              │ comercial_implantar(id, plano)  ← roda com a permissão da pessoa em cada módulo
+              ▼
+        Legalização · Contábil · Controle Legalização · Integração · Tarefas · ADM
+```
+
+- **Nenhum preço, texto ou alíquota no código.** Preços e textos vêm das tabelas `comercial_*`;
+  impostos, de `ferramentas_tabelas` (chaves em `TABELAS_LEGAIS`, `src/lib/comercial/comum.ts`). O
+  Comercial lê as mesmas vigências das Ferramentas, inclusive quando a pessoa não tem aquela tela.
+- **A proposta guarda o preço do dia.** Os itens são copiados para `itens jsonb` com valor cheio,
+  praticado e cobrado; mudar a tabela depois não altera proposta feita.
+- **O que vale é o que o banco calcula.** Totais da proposta e pontuação do diagnóstico são refeitos
+  em gatilho ao salvar; a mesma conta existe no navegador só para mostrar o efeito na hora.
+- **A situação só muda por função.** O gatilho recusa `update` direto em `status`: enviar, aceitar,
+  recusar, cancelar e reabrir passam pelas RPCs, que também cuidam do lead, do retorno e dos avisos.
+- **Prospecção e Comercial em sincronia sem laço.** O retorno da proposta é uma atividade do lead;
+  concluir de um lado conclui do outro. A variável de sessão `portal.comercial` evita que um gatilho
+  chame o outro, e uma falha no Comercial nunca impede gravar na Prospecção.
+- **Regime do cadastro.** `regimeDePartida()` traduz a coluna Tributação. "Não optante" só diz que a
+  empresa está fora do Simples: a conta parte do Presumido e a tela pede para confirmar.
+- **Documentos.** Proposta, contrato, diagnóstico, simulação e planejamento são HTML montado no
+  navegador (`src/lib/comercial/impressao.ts`) e impresso pelo próprio navegador, sem serviço externo.
+- **CNAEs.** `public/dados/cnae.json` é gerado por `scripts/gerar-cnae.ts` a partir da API do IBGE e só
+  é baixado nas telas que têm a busca de CNAE.
 
 ### Legislação e ajuda
 

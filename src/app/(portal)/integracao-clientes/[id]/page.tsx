@@ -40,6 +40,10 @@ export default async function PaginaRoteiro({
   const { data: evento } = integ.evento_id
     ? await supabase.from('calendario_eventos').select('id, titulo, data').eq('id', integ.evento_id).maybeSingle()
     : { data: null };
+  // A proposta do Comercial que abriu esta integração (a RLS confere o acesso).
+  const { data: proposta } = pode(perfil, PERMISSOES.telaComercial)
+    ? await supabase.from('comercial_propostas').select('id, codigo').eq('implantacao->>integracao_id', id).is('excluida_em', null).limit(1).maybeSingle()
+    : { data: null };
 
   const todos = pode(perfil, PERMISSOES.calendarioTodos);
   const gerencia = pode(perfil, PERMISSOES.gerenciarCalendario);
@@ -59,6 +63,7 @@ export default async function PaginaRoteiro({
         linhasIniciais={(linhas ?? []) as IntegracaoDepartamento[]}
         resumoInicial={((resumo ?? []) as ResumoIntegracao[]).filter((r) => r.integracao_id === id)}
         evento={(evento as { id: string; titulo: string; data: string } | null) ?? null}
+        proposta={(proposta as { id: string; codigo: string } | null) ?? null}
         deptos={deptos}
         deptInicial={inicial}
         meuId={perfil.id}

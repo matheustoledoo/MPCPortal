@@ -58,6 +58,7 @@ export default async function PaginaFichaEmpresa({ params, searchParams }: { par
       processos={(processos.data ?? null) as ProcessoFicha[] | null}
       tarefas={(tarefas.data ?? null) as TarefaFicha[] | null}
       podeLegalizacao={!!perfil && pode(perfil, PERMISSOES.telaLegalizacao)}
+      comercial={perfil && pode(perfil, PERMISSOES.telaComercial) ? { editar: pode(perfil, PERMISSOES.editarComercial) } : null}
     />
   );
 }

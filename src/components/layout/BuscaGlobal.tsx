@@ -8,14 +8,18 @@ import {
   ArrowRight,
   Building2,
   CalendarDays,
+  ClipboardCheck,
   ClipboardList,
   CornerDownLeft,
+  FileSignature,
+  Hash,
   Loader2,
   MapPin,
   MessagesSquare,
   Scale,
   Search,
   Sheet,
+  Target,
   User,
 } from 'lucide-react';
 
@@ -30,7 +34,7 @@ interface ItemBusca {
   data?: string;
 }
 
-type ResultadoBusca = Partial<Record<'empresas' | 'processos' | 'contabil' | 'posts' | 'pessoas' | 'cidades' | 'agenda' | 'legislacao', ItemBusca[]>>;
+type ResultadoBusca = Partial<Record<'empresas' | 'processos' | 'contabil' | 'posts' | 'pessoas' | 'cidades' | 'agenda' | 'legislacao' | 'leads' | 'propostas' | 'diagnosticos' | 'cnaes', ItemBusca[]>>;
 
 interface Opcao {
   chave: string;
@@ -51,7 +55,11 @@ const GRUPOS: {
 }[] = [
   { chave: 'empresas', rotulo: 'Empresas', icone: Building2, href: (i) => `/legalizacao?empresa=${i.id}`, rota: '/legalizacao' },
   { chave: 'processos', rotulo: 'Controle Legalização', icone: ClipboardList, href: (i) => `/controle-legalizacao?processo=${i.id}`, rota: '/controle-legalizacao' },
+  { chave: 'leads', rotulo: 'Prospecção', icone: Target, href: (i) => `/prospeccao?lead=${i.id}`, rota: '/prospeccao' },
+  { chave: 'propostas', rotulo: 'Propostas', icone: FileSignature, href: (i) => `/comercial/propostas/${i.id}`, rota: '/comercial/propostas' },
   { chave: 'contabil', rotulo: 'Contábil', icone: Sheet, href: (i) => `/contabil/empresas/${i.id}`, rota: '/contabil' },
+  { chave: 'diagnosticos', rotulo: 'Diagnósticos', icone: ClipboardCheck, href: (i) => `/comercial/diagnosticos/${i.id}`, rota: '/comercial/diagnosticos' },
+  { chave: 'cnaes', rotulo: 'Pacotes de CNAE', icone: Hash, href: (i) => `/comercial/cnaes?pacote=${i.id}`, rota: '/comercial' },
   { chave: 'legislacao', rotulo: 'Legislação e ajuda', icone: Scale, href: (i) => `/legislacao?item=${i.id}`, rota: '/legislacao' },
   { chave: 'agenda', rotulo: 'Calendário', icone: CalendarDays, href: (i) => `/calendario?data=${i.data ?? ''}`, rota: '/calendario' },
   { chave: 'posts', rotulo: 'Fórum da Meta', icone: MessagesSquare, href: (i) => `/forum/post/${i.id}`, rota: '/forum' },

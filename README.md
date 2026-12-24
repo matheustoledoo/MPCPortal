@@ -41,6 +41,7 @@ Módulos prontos: Legalização e Contábil. A arquitetura já está preparada p
 - [Notificações](#notificações)
 - [Atribuições](#atribuições-quem-faz-o-quê-e-até-quando)
 - [Módulos novos (nov/2026)](#módulos-novos-nov2026)
+- [Módulo Comercial (dez/2026)](#módulo-comercial-dez2026)
 - [Monitoramento (só administrador)](#monitoramento-só-administrador)
 - [Novidades de dezembro/2026](#novidades-de-dezembro2026)
 - [Testes](#testes)
@@ -154,6 +155,7 @@ src/
 │   │   ├── perfil/
 │   │   ├── configuracoes/
 │   │   ├── contabil/                 # módulo Contábil (painel, planilha, fechamento, obrigações, ficha 360, acessos)
+│   │   ├── comercial/                # módulo Comercial (painel, propostas, simulador, planejamento, diagnóstico, CNAEs, carteira, tabelas)
 │   │   └── fiscal|departamento-pessoal/   # módulos futuros
 │   ├── api/admin/usuarios/       # criação de conta e reset de senha (service_role)
 │   ├── api/exportar-processos/   # .xlsx no mesmo layout do CONTROLE_GERAL
@@ -167,7 +169,8 @@ src/
 │   ├── processos/                # autocomplete de empresa e painéis do Controle Legalização
 │   ├── planilha/                 # tabela estilo Excel, filtros por coluna, importação, colunas
 │   ├── forum/                    # post, compositor, lista, perfil, seguir
-│   └── integracao/               # selos de situação por departamento
+│   ├── integracao/               # selos de situação por departamento
+│   └── comercial/                # abas, seletor de cliente, itens, CNAE, gráficos e prévia
 ├── lib/
 │   ├── supabase/                 # clientes de navegador e servidor
 │   ├── permissoes.ts             # ponto único de decisão de permissão no frontend
@@ -181,6 +184,7 @@ src/
 │   ├── calendario.ts             # dias úteis, feriados, Páscoa, ocorrências do mês
 │   ├── integracao.ts             # roteiros por departamento (copiados do app antigo)
 │   ├── portal-antigo.ts          # leitura da exportação do Portal Meta Plano
+│   ├── comercial/                # contas e textos do Comercial (funções puras, testadas)
 │   ├── notificacoes.ts / forum.ts / impressao.ts
 ├── types/banco.ts                # tipos espelhando o schema
 └── middleware.ts                 # renova sessão e barra rotas sem autenticação
@@ -188,11 +192,13 @@ src/
 scripts/
 ├── import-planilhas.ts           # ETL de mesclagem (reproduzível)
 ├── import-referencias.ts         # abas auxiliares → tabelas de referência
+├── import-comercial.ts           # planilhas do Comercial → supabase/seed/comercial (fora do Git)
+├── gerar-cnae.ts                 # lista oficial de CNAEs do IBGE → public/dados/cnae.json
 ├── juntar-migrations.ts          # junta migrations para colar no SQL Editor
 └── seed-usuarios.ts              # criação de usuários
 
 supabase/
-├── migrations/                   # 0001 … 0023 (todas aplicadas)
+├── migrations/                   # 0001 … 0044 (todas aplicadas)
 ├── APLICAR_NO_SQL_EDITOR.sql     # gerado por `npm run migrations:juntar`
 └── functions/importar-legalizacao/   # Edge Function usada na carga inicial
 ```
@@ -229,6 +235,9 @@ supabase/
 | `legalizacao_checklist_referencia` | Modelos de parecer (abas "Status" e "Conferência") |
 | `planilha_colunas` | Colunas criadas pela equipe (texto, número, data, lista, fórmula) nas planilhas |
 | `usuario_preferencias` | Ajustes pessoais de tela: colunas visíveis, ordem, larguras, filtros |
+| `comercial_servicos` / `_precos` / `_kits` / `_textos` / `_cnae_pacotes` / `_diagnostico_modelos` / `_metas` | Tabelas do Comercial, editadas pela tela |
+| `comercial_propostas` / `comercial_proposta_eventos` | Propostas e o histórico de cada uma (o histórico só o banco grava) |
+| `comercial_simulacoes` / `_planejamentos` / `_diagnosticos` | Estudos do cliente, ligados ao lead e à empresa |
 | `notificacoes` / `notificacao_preferencias` | Caixa de cada usuário (escrita só pelo banco) e o que cada um quer receber |
 | `forum_posts`, `forum_curtidas`, `forum_salvos`, `forum_votos`, `forum_seguidores` | Fórum da Meta |
 | `calendario_regras` / `calendario_eventos` / `calendario_conclusoes` | Obrigações fixas (com `fonte` e-Conet ou equipe), a **agenda central** (eventos manuais e os publicados pelos módulos) e o que foi concluído |
@@ -665,6 +674,95 @@ acesso às empresas, colunas só leitura, senhas, meses travados — e a auditor
 
 ---
 
+## Módulo Comercial (dez/2026)
+
+Menu **Comercial**, rota `/comercial` (migrations 0043 e 0044). Segue a lógica das três planilhas
+que o escritório usava e liga cada uma ao resto do portal:
+
+| Planilha | Virou |
+| --- | --- |
+| Planilha de Propostas | **Propostas** (tabela de honorários por regime, valor cheio × praticado, taxas de terceiros à parte), **kits por profissão**, **CNAEs**, textos prontos e **Simulador** (a aba "Base Calculo") |
+| Planejamento Lucro Real | **Planejamento** de 12 meses, com Lucro Real por trimestre e por ano contra Presumido e Simples |
+| Diagnóstico de Maturidade | **Diagnóstico** de 0 a 3 por pergunta, níveis, radar, relatório e plano de ação que vira tarefa |
+
+### Telas
+
+| Tela | Rota | O que faz |
+| --- | --- | --- |
+| Painel | `/comercial` | o que fazer hoje (retornos, validades, implantações pendentes), honorário novo × meta, conversão, tempo até a resposta, motivos de perda; lista "Deixar o Comercial pronto" enquanto faltar algo |
+| Prospecção | `/prospeccao` | a mesma tela de antes, agora na mesma faixa de abas; a ficha do lead mostra propostas, simulações e diagnósticos dele |
+| Propostas | `/comercial/propostas` | lista por situação, editor com itens da tabela, prévia, PDF, contrato, envio por WhatsApp/e-mail com cópia guardada de cada versão, retorno, aceite, recusa com motivo e **implantação** |
+| Simulador | `/comercial/simulador` | pessoa física × MEI × Simples (por anexo, com Fator R) × Presumido × Real, regras de 2026, 2027 e 2028, curva por faturamento e pontos de virada |
+| Planejamento | `/comercial/planejamento` | grade mês a mês (cola do Excel), créditos e dedutibilidade linha a linha com a base legal |
+| Diagnóstico | `/comercial/diagnosticos` | respostas com gravação automática, modo reunião (uma pergunta por vez), questionário em branco para imprimir |
+| CNAEs | `/comercial/cnaes` | pacotes do escritório + lista oficial do IBGE na mesma busca, com alerta nos códigos a conferir |
+| Carteira | `/comercial/carteira` | **só administrador**: honorário de hoje × tabela da casa × faturamento do Contábil, limites do MEI/Simples e simulação de reajuste |
+| Tabelas | `/comercial/tabelas` | honorários por regime, kits, textos prontos e questionários, editáveis sem deploy |
+
+### O caminho de uma proposta
+
+```
+lead (Prospecção) ou empresa (Legalização) ──▶ proposta ──▶ enviar ──▶ aceitar ──▶ implantar
+                                                              │           │            │
+  etapa do lead e atividade na Prospecção ◀───────────────────┤           │            ├─▶ empresa na Planilha Legalização
+  retorno e validade no Calendário e no sino ◀────────────────┘           │            ├─▶ linha na Planilha Contábil
+  lead convertido, administradores avisados ◀─────────────────────────────┘            ├─▶ processos no Controle Legalização
+                                                                                       ├─▶ Integração de clientes com a ficha preenchida
+                                                                                       ├─▶ tarefas para a equipe
+                                                                                       └─▶ honorário na Planilha ADM (só administrador)
+```
+
+A implantação mostra tudo antes de gravar, grava numa transação só e respeita a permissão que a
+pessoa tem em **cada** módulo de destino. Pode ser repetida: empresa, matriz e integração não se
+duplicam.
+
+Outras ligações: aba **Comercial** no painel da empresa (Planilhas Legalização e ADM) e na ficha do
+Contábil; receita lançada no Contábil oferecida no Simulador e no Planejamento (para quem enxerga
+essa coluna); blocos no **Início** e na Integração; propostas e diagnósticos na busca (Ctrl+K);
+módulo próprio no Calendário e no Monitoramento.
+
+### Permissões
+
+| Chave | Libera |
+| --- | --- |
+| `tela.comercial` | abrir o módulo |
+| `dados.comercial.editar` | criar e alterar propostas, simulações, planejamentos e diagnósticos; enviar, aceitar e implantar |
+| `dados.comercial.excluir` | lixeira e restauração |
+| `dados.comercial.tabelas` | preços, kits, textos, questionários e pacotes de CNAE |
+
+Ninguém recebe por padrão: o administrador marca em **Usuários**. A Carteira
+(`admin.comercial.carteira`) não está no catálogo e não pode ser concedida. Proposta marcada como
+**restrita** (o reajuste de cliente nasce assim) só aparece para administradores.
+
+### Impostos: de onde vêm e o que falta
+
+As alíquotas vêm de `ferramentas_tabelas` (Ferramentas → Tabelas e vigências), com a fonte legal em
+cada vigência; o código só tem a mecânica (`src/lib/comercial/simulador.ts` e `planejamento.ts`,
+testados). A chave `reforma_tributaria` guarda a CBS e o IBS de 2027 e 2028. Cada resultado mostra
+as premissas usadas. Limites conhecidos, também escritos na tela:
+
+- CBS e IBS ficam **fora** da receita que serve de base ao IRPJ, à CSLL e ao DAS do Simples híbrido.
+  Até dezembro/2026 não encontramos posição expressa da Receita sobre isso: confirme antes de decidir
+  por diferença pequena.
+- Enquanto as tabelas de INSS, IRRF e salário mínimo de 2027 não forem cadastradas, valem as últimas
+  publicadas, com aviso.
+- Retenções na fonte, substituição tributária, benefícios fiscais e o honorário contábil não entram na
+  conta. O ISS é informado por município.
+
+### Carga dos dados do escritório
+
+Preços, taxas, textos, questionário e pacotes de CNAE são internos e **não ficam no repositório**:
+
+```bash
+# data/planilhas/Planilha_de_Propostas.xlsx e Diagnostico_Maturidade_Clinica.xlsx (fora do Git)
+npm run import:comercial   # confere os totais contra as fórmulas da planilha e gera supabase/seed/comercial/*.sql (fora do Git)
+npm run gerar:cnae         # atualiza public/dados/cnae.json com a lista oficial do IBGE
+```
+
+A carga só inclui o que ainda não existe: rodar de novo não desfaz o que a equipe alterou em Tabelas.
+
+---
+
 ## Monitoramento (só administrador)
 
 Tela `/monitoramento` (grupo Administração do menu, selo "Admin") — migration 0038. Mostra quem
@@ -737,7 +835,7 @@ Fórum. Função, área e situação continuam só com o administrador.
 ## Testes
 
 ```bash
-npm test          # calculadoras, ganho de capital, prazos, painel do Contábil, monitoramento, lote do Contábil e legislação: 83 casos com valores conhecidos
+npm test          # calculadoras, ganho de capital, Contábil, monitoramento, legislação e Comercial: 150 casos com valores conhecidos
 npm run typecheck
 npm run lint
 npm run build
