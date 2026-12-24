@@ -582,7 +582,7 @@ export interface RegraCalendario {
 }
 
 export type ModuloAgenda =
-  | 'calendario' | 'obrigacoes' | 'tarefas' | 'processos' | 'atribuicoes' | 'integracao' | 'documentos' | 'prospeccao' | 'contabil';
+  | 'calendario' | 'obrigacoes' | 'tarefas' | 'processos' | 'atribuicoes' | 'integracao' | 'documentos' | 'prospeccao' | 'contabil' | 'comercial';
 export type StatusAgenda = 'pendente' | 'concluido' | 'cancelado';
 
 export interface EventoCalendario {

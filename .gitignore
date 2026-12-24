@@ -32,3 +32,7 @@ next-env.d.ts
 
 # importação do Contábil (dados reais de clientes)
 /supabase/seed/contabil/
+
+# Comercial: preços, textos, questionários e pacotes de CNAE do escritório
+/supabase/seed/comercial/
+/data/comercial/
