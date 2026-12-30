@@ -210,13 +210,14 @@ export const MODULOS_AGENDA: { valor: ModuloAgenda; rotulo: string; rotuloCurto:
   { valor: 'contabil', rotulo: 'Obrigações do Contábil', rotuloCurto: 'Contábil' },
   { valor: 'integracao', rotulo: 'Integração de clientes', rotuloCurto: 'Integração' },
   { valor: 'prospeccao', rotulo: 'Prospecção', rotuloCurto: 'Prospecção' },
+  { valor: 'comercial', rotulo: 'Propostas (Comercial)', rotuloCurto: 'Proposta' },
   { valor: 'atribuicoes', rotulo: 'Atribuições', rotuloCurto: 'Atribuição' },
 ];
 
 export const rotuloModulo = (m: ModuloAgenda) => MODULOS_AGENDA.find((x) => x.valor === m)?.rotulo ?? m;
 
 /** Módulos em que o calendário consegue concluir o item na própria origem (`agenda_concluir`). */
-export const MODULOS_CONCLUIVEIS: ModuloAgenda[] = ['tarefas', 'prospeccao', 'atribuicoes'];
+export const MODULOS_CONCLUIVEIS: ModuloAgenda[] = ['tarefas', 'prospeccao', 'atribuicoes', 'comercial'];
 
 export interface Ocorrencia {
   chave: string;

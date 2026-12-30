@@ -23,6 +23,9 @@ export interface PermissoesProspeccao {
   etapas: boolean;
   opcoes: boolean;
   integracao: boolean;
+  /** Vê o bloco do Comercial na ficha do lead. */
+  comercial: boolean;
+  editarComercial: boolean;
 }
 
 type Aba = 'funil' | 'painel' | 'lista';
@@ -34,6 +37,7 @@ export function ProspeccaoApp({
   leadsIniciais,
   pessoas,
   abrirId,
+  criarNovo = false,
   abaInicial,
 }: {
   meuId: string;
@@ -42,6 +46,8 @@ export function ProspeccaoApp({
   leadsIniciais: Lead[];
   pessoas: PessoaEquipe[];
   abrirId: string | null;
+  /** Abre o cadastro de um lead novo ao entrar. */
+  criarNovo?: boolean;
   abaInicial: Aba;
 }) {
   const { avisar } = useAvisos();
@@ -53,7 +59,11 @@ export function ProspeccaoApp({
   const [responsavel, setResponsavel] = useState('');
   const [origem, setOrigem] = useState('');
   const [aberto, setAberto] = useState<string | null>(abrirId);
-  const [novo, setNovo] = useState<string | null>(null);
+  const [novo, setNovo] = useState<string | null>(() => {
+    if (!criarNovo || !permissoes.editar) return null;
+    const abertas = etapasIniciais.filter((e) => e.ativo);
+    return (abertas.find((e) => e.tipo === 'aberta') ?? abertas[0])?.id ?? null;
+  });
   const [configurando, setConfigurando] = useState(false);
   const [arrastando, setArrastando] = useState<string | null>(null);
   const [alvo, setAlvo] = useState<{ etapa: string; indice: number } | null>(null);

@@ -17,6 +17,7 @@ import {
   StickyNote,
 } from 'lucide-react';
 
+import { BlocoComercial } from '@/components/comercial/BlocoComercial';
 import { Anel, BarrasSimples } from '@/components/contabil/Graficos';
 import { Botao, CabecalhoCartao, Cartao, cn, useAvisos } from '@/components/ui';
 import {
@@ -170,11 +171,14 @@ export function FichaEmpresa({
   processos,
   tarefas,
   podeLegalizacao,
+  comercial = null,
 }: {
   ficha: DadosFicha;
   processos: ProcessoFicha[] | null;
   tarefas: TarefaFicha[] | null;
   podeLegalizacao: boolean;
+  /** Propostas e simulações da empresa; null = sem acesso ao Comercial. */
+  comercial?: { editar: boolean } | null;
 }) {
   const { avisar } = useAvisos();
   const ficha = useMemo(() => comSerie(fichaBanco), [fichaBanco]);
@@ -459,6 +463,8 @@ export function FichaEmpresa({
               </Cartao>
             )}
 
+            {comercial && e.legalizacao_id && <BlocoComercial empresa={e.legalizacao_id} podeEditar={comercial.editar} className="p-4 shadow-sm" />}
+
             <Cartao>
               <CabecalhoCartao titulo={<span className="inline-flex items-center gap-1.5"><History className="h-4 w-4 text-marca-600" /> Histórico de alterações</span>} descricao="Quem mudou o quê, nas colunas que você vê." />
               {historico.length === 0 ? (
@@ -469,7 +475,7 @@ export function FichaEmpresa({
                     <li key={i} className="relative pl-5">
                       <span className="absolute left-0 top-1.5 h-2 w-2 rounded-full bg-marca-500 ring-4 ring-marca-50" />
                       <p className="text-xs text-texto">
-                        <strong>{h.quem}</strong> <span className="text-texto-suave">· {new Date(h.quando).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}</span>
+                        <strong>{h.quem}</strong> <span className="text-texto-suave">· {new Date(h.quando).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short', timeZone: 'America/Sao_Paulo' })}</span>
                       </p>
                       <p className="text-[11px] text-texto-fraco">
                         {h.acao === 'INSERT' ? `Criou o registro em ${nomeAba(h.aba) || 'Contábil'}${h.mudancas.length ? ` com ${h.mudancas.length} campo(s) preenchido(s)` : ''}` : `Alterou ${nomeAba(h.aba) || 'Contábil'}`}

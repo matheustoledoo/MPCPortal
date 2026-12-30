@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 
 import type { PermissoesProspeccao } from '@/app/(portal)/prospeccao/ProspeccaoApp';
+import { BlocoComercial } from '@/components/comercial/BlocoComercial';
 import { SeletorPessoas } from '@/components/equipe/Pessoas';
 import { AreaTexto, Botao, Campo, Carregando, Modal, ModalConfirmacao, Selecao, Selo, cn, useAvisos } from '@/components/ui';
 import { CampoOpcoes } from '@/components/ui/CampoOpcoes';
@@ -320,6 +321,7 @@ export function PainelLead({
             {/* Acompanhamento */}
             {lead && (
               <div className="min-w-0 space-y-5 lg:border-l lg:border-borda lg:pl-6">
+                {permissoes.comercial && <BlocoComercial lead={lead.id} podeEditar={permissoes.editarComercial} trilha />}
                 {edita && (
                   <section className="rounded-xl border border-borda bg-superficie p-3">
                     <div className="mb-3 flex rounded-lg bg-white p-0.5 ring-1 ring-borda" role="tablist">

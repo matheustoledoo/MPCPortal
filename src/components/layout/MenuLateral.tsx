@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
@@ -12,8 +12,11 @@ import {
   CalendarCheck,
   CalendarClock,
   CalendarDays,
+  ChartNoAxesCombined,
   ChevronLeft,
+  ClipboardCheck,
   ClipboardList,
+  FileSignature,
   FileSpreadsheet,
   Handshake,
   KanbanSquare,
@@ -31,6 +34,7 @@ import {
   Sheet,
   ShieldCheck,
   Target,
+  TrendingUp,
   Wrench,
   UserCircle,
   Users,
@@ -87,7 +91,12 @@ const ITENS: ItemMenu[] = [
   { rotulo: 'Integração de Clientes', href: '/integracao-clientes', icone: Handshake, grupo: 'rotina', permissao: PERMISSOES.telaIntegracao },
   { rotulo: 'Atribuições', href: '/atribuicoes', icone: CalendarCheck, grupo: 'rotina', permissao: PERMISSOES.telaAtribuicoes },
 
+  { rotulo: 'Painel comercial', href: '/comercial', icone: TrendingUp, grupo: 'comercial', permissao: PERMISSOES.telaComercial, exato: true },
   { rotulo: 'Prospecção', href: '/prospeccao', icone: Target, grupo: 'comercial', permissao: PERMISSOES.telaProspeccao },
+  { rotulo: 'Propostas', href: '/comercial/propostas', icone: FileSignature, grupo: 'comercial', permissao: PERMISSOES.telaComercial },
+  { rotulo: 'Simulador tributário', href: '/comercial/simulador', icone: Calculator, grupo: 'comercial', permissao: PERMISSOES.telaComercial },
+  { rotulo: 'Planejamento Lucro Real', href: '/comercial/planejamento', icone: ChartNoAxesCombined, grupo: 'comercial', permissao: PERMISSOES.telaComercial },
+  { rotulo: 'Diagnóstico de maturidade', href: '/comercial/diagnosticos', icone: ClipboardCheck, grupo: 'comercial', permissao: PERMISSOES.telaComercial },
 
   { rotulo: 'Aprendizagem e procedimentos', href: '/conhecimento', icone: BookOpen, grupo: 'apoio', permissao: PERMISSOES.telaConhecimento },
   { rotulo: 'Ferramentas', href: '/ferramentas', icone: Wrench, grupo: 'apoio', permissao: PERMISSOES.telaFerramentas },
@@ -132,6 +141,18 @@ export function MenuLateral({
 }) {
   const [abertoMobile, setAbertoMobile] = useState(false);
   const [recolhido, setRecolhido] = useState(false);
+  const pathname = usePathname();
+  const lista = useRef<HTMLElement>(null);
+
+  // Quem chega por atalho ou pela busca vê no menu onde está. Se o item já aparece, nada se move.
+  useEffect(() => {
+    const menu = lista.current;
+    const atual = menu?.querySelector('[aria-current="page"]');
+    if (!menu || !atual) return;
+    const m = menu.getBoundingClientRect();
+    const a = atual.getBoundingClientRect();
+    if (a.top < m.top || a.bottom > m.bottom) menu.scrollTop += a.top - m.top - menu.clientHeight / 3;
+  }, [pathname, abertoMobile]);
 
   // Lembra se a pessoa prefere o menu recolhido.
   useEffect(() => {
@@ -203,7 +224,7 @@ export function MenuLateral({
           </button>
         </div>
 
-        <nav className="flex-1 space-y-5 overflow-y-auto px-3 py-4" aria-label="Menu principal">
+        <nav ref={lista} className="flex-1 space-y-5 overflow-y-auto px-3 py-4" aria-label="Menu principal">
           {(['principal', 'legalizacao', 'contabil', 'rotina', 'comercial', 'apoio', 'administracao', 'areas'] as const).map((grupo) => {
             const itens = ITENS.filter(
               (item) => item.grupo === grupo && (!item.permissao || pode(perfil, item.permissao)),

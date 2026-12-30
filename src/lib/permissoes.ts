@@ -54,6 +54,7 @@ export const PERMISSOES = {
   telaIntegracao: 'tela.integracao',
   telaTarefas: 'tela.tarefas',
   telaProspeccao: 'tela.prospeccao',
+  telaComercial: 'tela.comercial',
   telaChat: 'tela.chat',
   telaConhecimento: 'tela.conhecimento',
   telaFerramentas: 'tela.ferramentas',
@@ -90,6 +91,10 @@ export const PERMISSOES = {
   gerenciarTarefas: 'dados.tarefas.gerenciar',
   editarProspeccao: 'dados.prospeccao.editar',
   excluirProspeccao: 'dados.prospeccao.excluir',
+  editarComercial: 'dados.comercial.editar',
+  excluirComercial: 'dados.comercial.excluir',
+  /** Preços, kits, textos, questionários e pacotes de CNAE. */
+  tabelasComercial: 'dados.comercial.tabelas',
   editarConhecimento: 'dados.conhecimento.editar',
   excluirConhecimento: 'dados.conhecimento.excluir',
   editarLegislacao: 'dados.legislacao.editar',
@@ -107,6 +112,11 @@ export const PERMISSOES = {
    * pessoa — e o banco confere `is_admin()` em cada leitura.
    */
   monitoramento: 'admin.monitoramento',
+  /**
+   * Carteira × tabela de honorários (Comercial): lê a Planilha ADM, então é
+   * exclusiva do administrador geral. Também não existe no catálogo.
+   */
+  carteiraComercial: 'admin.comercial.carteira',
 } as const;
 
 /** Permissões que NUNCA podem ser concedidas a quem não é admin. */
@@ -122,6 +132,7 @@ export const PERMISSOES_SOMENTE_ADMIN: string[] = [
   PERMISSOES.personalizarColunas,
   PERMISSOES.tabelasFerramentas,
   PERMISSOES.monitoramento,
+  PERMISSOES.carteiraComercial,
 ];
 
 /* -------------------------------------------------------------------------- */
@@ -243,6 +254,9 @@ export const ROTAS_PROTEGIDAS: { rota: string; permissao: string }[] = [
   { rota: '/integracao-clientes', permissao: PERMISSOES.telaIntegracao },
   { rota: '/tarefas', permissao: PERMISSOES.telaTarefas },
   { rota: '/prospeccao', permissao: PERMISSOES.telaProspeccao },
+  // A carteira cruza com a Planilha ADM: só o administrador geral.
+  { rota: '/comercial/carteira', permissao: PERMISSOES.carteiraComercial },
+  { rota: '/comercial', permissao: PERMISSOES.telaComercial },
   { rota: '/chat', permissao: PERMISSOES.telaChat },
   { rota: '/conhecimento', permissao: PERMISSOES.telaConhecimento },
   { rota: '/ferramentas', permissao: PERMISSOES.telaFerramentas },

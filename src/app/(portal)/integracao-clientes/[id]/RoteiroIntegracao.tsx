@@ -4,7 +4,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { ArrowLeft, Building2, CalendarDays, Check, CheckCircle2, FileDown, Lock, RotateCcw, Star, Trash2 } from 'lucide-react';
+import { ArrowLeft, Building2, CalendarDays, Check, CheckCircle2, FileDown, FileSignature, Lock, RotateCcw, Star, Trash2 } from 'lucide-react';
 
 import { SituacaoDepartamentos } from '@/components/integracao/SituacaoDepartamentos';
 import { AreaTexto, Botao, Campo, Cartao, ModalConfirmacao, cn, useAvisos } from '@/components/ui';
@@ -46,6 +46,7 @@ export function RoteiroIntegracao({
   linhasIniciais,
   resumoInicial,
   evento,
+  proposta = null,
   deptos,
   deptInicial,
   meuId,
@@ -58,6 +59,8 @@ export function RoteiroIntegracao({
   linhasIniciais: IntegracaoDepartamento[];
   resumoInicial: ResumoIntegracao[];
   evento: { id: string; titulo: string; data: string } | null;
+  /** Proposta do Comercial que originou a integração. */
+  proposta?: { id: string; codigo: string } | null;
   deptos: DepartamentoIntegracao[];
   deptInicial: DepartamentoIntegracao | null;
   meuId: string;
@@ -393,6 +396,11 @@ export function RoteiroIntegracao({
               {evento && (
                 <Link href={`/calendario?item=${encodeURIComponent(`e:${evento.id}:${evento.data.slice(0, 10)}`)}`} className="inline-flex items-center gap-1 font-medium text-marca-700 hover:underline">
                   <CalendarDays className="h-3.5 w-3.5" /> {evento.titulo} · {br(evento.data)}
+                </Link>
+              )}
+              {proposta && (
+                <Link href={`/comercial/propostas/${proposta.id}`} className="inline-flex items-center gap-1 font-medium text-marca-700 hover:underline">
+                  <FileSignature className="h-3.5 w-3.5" /> Proposta {proposta.codigo}
                 </Link>
               )}
             </div>

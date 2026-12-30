@@ -87,6 +87,8 @@ export default async function PaginaLegalizacao({
           integracao: pode(perfil, PERMISSOES.telaIntegracao),
           calendario: pode(perfil, PERMISSOES.telaCalendario),
           contabil: pode(perfil, PERMISSOES.telaContabil),
+          comercial: pode(perfil, PERMISSOES.telaComercial),
+          editarComercial: pode(perfil, PERMISSOES.telaComercial) && pode(perfil, PERMISSOES.editarComercial),
         }}
         colunasEditaveis={minhasColunas}
         podeIncluirContabil={podeIncluirContabil}

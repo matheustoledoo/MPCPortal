@@ -17,6 +17,8 @@ import {
   MessagesSquare,
   Search,
   Sheet,
+  Target,
+  TrendingUp,
   UserCircle,
 } from 'lucide-react';
 
@@ -27,6 +29,8 @@ import { Cartao, CabecalhoCartao, Selo } from '@/components/ui';
 import { COR_CATEGORIA, br } from '@/lib/calendario';
 import { cn } from '@/lib/cn';
 import { COLUNAS_GERAIS } from '@/lib/colunas';
+import { reais, reaisCurto } from '@/lib/comercial/comum';
+import { acoesDoDia, intervaloDoPainel } from '@/lib/comercial/painel';
 import { PERMISSOES, pode, podeLerLegalizacao, rotuloArea, rotuloRole } from '@/lib/permissoes';
 import { buscarProcessos, diasAtePrazo } from '@/lib/processos';
 import { criarClienteServidor, obterPerfilAtual } from '@/lib/supabase/server';
@@ -38,6 +42,7 @@ import type {
   PostForum,
   Processo,
 } from '@/types/banco';
+import type { IndicadoresComercial } from '@/types/comercial';
 
 export const metadata = { title: 'Início' };
 
@@ -93,10 +98,12 @@ export default async function PaginaInicio() {
   const veProcessos = pode(perfil, PERMISSOES.telaProcessos);
   const veForum = pode(perfil, PERMISSOES.telaForum);
   const veContabil = pode(perfil, PERMISSOES.telaContabil);
+  const veComercial = pode(perfil, PERMISSOES.telaComercial);
+  const mesComercial = intervaloDoPainel('mes', hojeIso());
 
   await supabase.rpc('sincronizar_minhas_notificacoes');
 
-  const [estatisticas, atribuicoes, notificacoes, agenda, meusProcessos, posts, contabil] = await Promise.all([
+  const [estatisticas, atribuicoes, notificacoes, agenda, meusProcessos, posts, contabil, comercial] = await Promise.all([
     podeVerBase ? supabase.rpc('legalizacao_estatisticas') : Promise.resolve({ data: null }),
     supabase.rpc('minhas_atribuicoes'),
     supabase
@@ -114,6 +121,7 @@ export default async function PaginaInicio() {
       : Promise.resolve([] as Processo[]),
     veForum ? supabase.rpc('forum_listar', { p_modo: 'todos', p_limite: 4 }) : Promise.resolve({ data: null }),
     veContabil ? supabase.rpc('contabil_resumo') : Promise.resolve({ data: null }),
+    veComercial ? supabase.rpc('comercial_indicadores', { p_inicio: mesComercial.inicio, p_fim: mesComercial.fim }) : Promise.resolve({ data: null }),
   ]);
 
   const stats = estatisticas.data as EstatisticasLegalizacao | null;
@@ -144,6 +152,10 @@ export default async function PaginaInicio() {
   const mesContabil = resumoContabil?.competencia?.match(/^fech_(\d{4})_(\d{2})$/);
   const progressoContabil = resumoContabil?.base ? Math.round((resumoContabil.encerradas / resumoContabil.base) * 100) : 0;
 
+  const resumoComercial = comercial.data as IndicadoresComercial | null;
+  // Leads sem proposta ficam no Painel do Comercial; aqui só o que tem data ou espera implantação.
+  const acoesComercial = resumoComercial ? acoesDoDia(resumoComercial, hoje).filter((a) => a.tipo !== 'lead') : [];
+
   const dataHoje = new Date().toLocaleDateString('pt-BR', {
     weekday: 'long',
     day: 'numeric',
@@ -158,6 +170,8 @@ export default async function PaginaInicio() {
 
   const atalhos = [
     veContabil && { href: '/contabil/painel', icone: Sheet, titulo: 'Contábil', descricao: 'Fechamento, prazos e carteira.' },
+    veComercial && { href: '/comercial', icone: TrendingUp, titulo: 'Comercial', descricao: 'Propostas, simulador e diagnóstico.' },
+    veComercial && pode(perfil, PERMISSOES.telaProspeccao) && { href: '/prospeccao', icone: Target, titulo: 'Prospecção', descricao: 'Funil de clientes novos.' },
     podeVerBase && { href: '/legalizacao', icone: FileSpreadsheet, titulo: 'Planilha Legalização', descricao: 'Filtrar, editar e importar.' },
     veProcessos && { href: '/controle-legalizacao', icone: ClipboardList, titulo: 'Controle Legalização', descricao: 'Processos nos órgãos.' },
     veCalendario && { href: '/calendario', icone: CalendarDays, titulo: 'Calendário', descricao: 'Obrigações e demandas do mês.' },
@@ -425,6 +439,50 @@ export default async function PaginaInicio() {
                 )}
                 <p className="text-[11px] text-texto-fraco">{resumoContabil.carteira} empresas na carteira ativa.</p>
               </div>
+            </Cartao>
+          )}
+
+          {resumoComercial && (
+            <Cartao>
+              <CabecalhoCartao
+                titulo={
+                  <span className="flex items-center gap-2">
+                    <TrendingUp className="h-4 w-4 text-marca-600" /> Comercial
+                  </span>
+                }
+                acoes={
+                  <Link href="/comercial" className="inline-flex items-center gap-1 text-xs font-medium text-marca-700 hover:underline">
+                    Painel <ArrowRight className="h-3.5 w-3.5" />
+                  </Link>
+                }
+              />
+              <div className="grid grid-cols-2 gap-2 p-4 pb-3">
+                <Link href="/comercial/propostas?filtro=abertas" className="rounded-lg bg-superficie px-3 py-2.5 hover:bg-marca-50">
+                  <p className="text-lg font-semibold tabular-nums text-texto">{resumoComercial.abertas.esperando}</p>
+                  <p className="text-[11px] text-texto-suave">{resumoComercial.abertas.esperando ? `esperando resposta, ${reaisCurto(resumoComercial.abertas.mensal)}/mês` : 'propostas esperando resposta'}</p>
+                </Link>
+                <Link href="/comercial/propostas?filtro=aceita" className="rounded-lg bg-superficie px-3 py-2.5 hover:bg-marca-50">
+                  <p className="text-lg font-semibold tabular-nums text-texto">{resumoComercial.periodo.aceitas}</p>
+                  <p className="text-[11px] text-texto-suave">{resumoComercial.periodo.aceitas ? `aceitas no mês, ${reais(resumoComercial.periodo.mensal)}` : 'aceitas neste mês'}</p>
+                </Link>
+              </div>
+              {acoesComercial.length > 0 ? (
+                <ul className="px-3 pb-3">
+                  {acoesComercial.slice(0, 5).map((a) => (
+                    <li key={a.chave}>
+                      <Link href={a.href} className="flex items-center gap-2 rounded px-1.5 py-1.5 text-xs hover:bg-superficie">
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate font-medium text-texto">{a.titulo}</span>
+                          <span className="block truncate text-texto-suave">{a.detalhe}</span>
+                        </span>
+                        <span className={cn('shrink-0', a.atrasado ? 'font-semibold text-erro' : 'text-texto-suave')}>{a.quando}</span>
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="px-4 pb-4 text-[11px] text-texto-fraco">Nenhum retorno ou implantação pendente.</p>
+              )}
             </Cartao>
           )}
 

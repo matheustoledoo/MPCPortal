@@ -48,8 +48,20 @@
     sans-serif;
 }
 
-* {
+/*
+  Esta regra fica fora das camadas do Tailwind e por isso vence qualquer
+  utilitário "border-<cor>". As telas dentro de .bordas-coloridas (Comercial)
+  recebem a mesma cor padrão pela camada base e podem destacar bordas.
+*/
+:where(*:not(.bordas-coloridas, .bordas-coloridas *)) {
   border-color: var(--color-borda);
+}
+
+@layer base {
+  .bordas-coloridas,
+  .bordas-coloridas * {
+    border-color: var(--color-borda);
+  }
 }
 
 html,

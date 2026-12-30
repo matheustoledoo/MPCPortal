@@ -7,6 +7,7 @@ import { ArrowLeft, CopyPlus, Pencil } from 'lucide-react';
 
 import { AreaTexto, Botao, Campo, Cartao, Modal, Selo, useAvisos } from '@/components/ui';
 import { hojeIso } from '@/lib/atribuicoes';
+import { TABELAS_LEGAIS } from '@/lib/comercial/comum';
 import { dataBr } from '@/lib/ferramentas/calculos';
 import { FERRAMENTAS, tabelasVigentes } from '@/lib/ferramentas/definicoes';
 import { criarClienteNavegador } from '@/lib/supabase/client';
@@ -171,7 +172,7 @@ export function EditorTabelas({ tabelasIniciais }: { tabelasIniciais: TabelaFerr
         {chaves.map((chave) => {
           const versoes = tabelas.filter((t) => t.chave === chave);
           const vigente = vigentes[chave];
-          const usadaEm = FERRAMENTAS.filter((f) => f.tabelas.includes(chave)).map((f) => f.titulo);
+          const usadaEm = [...FERRAMENTAS.filter((f) => f.tabelas.includes(chave)).map((f) => f.titulo), ...(chave in TABELAS_LEGAIS ? ['simulador e planejamento do Comercial'] : [])];
           return (
             <Cartao key={chave} className="p-5">
               <div className="flex items-start justify-between gap-3">

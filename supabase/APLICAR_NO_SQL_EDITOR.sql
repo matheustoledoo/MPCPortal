@@ -1,7 +1,7 @@
 -- =====================================================================
 -- PortalMPC — migrations pendentes, prontas para o SQL Editor
--- Gerado em 2026-12-22T17:46:52.354Z
--- Inclui: 0001_core_perfis_e_permissoes.sql, 0002_legalizacao_empresas.sql, 0003_dados_administrativos.sql, 0004_auditoria_e_importacao.sql, 0005_tabelas_referencia.sql, 0006_rls_politicas.sql, 0007_rpc_estatisticas.sql, 0008_restringir_execucao_de_funcoes.sql, 0009_corrigir_tokens_nulos_auth_users.sql, 0010_permissoes_modulares.sql, 0011_atribuicoes.sql, 0012_colunas_por_usuario.sql, 0013_permitir_manutencao_sem_sessao.sql, 0014_revogar_gatilhos_novos.sql, 0015_controle_geral_processos.sql, 0016_planilha_personalizavel.sql, 0017_calendario_e_integracao.sql, 0018_notificacoes.sql, 0019_forum_da_meta.sql, 0020_referencias_brasil.sql, 0021_forum_tempo_real.sql, 0022_integracao_ficha_e_tempo_real.sql, 0023_designacao_somente_futuro.sql, 0024_permissoes_colunas_e_opcoes.sql, 0025_agenda_central.sql, 0026_empresas_situacao_e_movimentacoes.sql, 0027_tarefas.sql, 0028_prospeccao.sql, 0029_chat.sql, 0030_conhecimento.sql, 0031_ferramentas_e_arquivos.sql, 0032_chat_participante_protegido.sql, 0033_contabil.sql, 0034_contabil_estrutura.sql, 0035_ganho_capital.sql, 0036_contabil_modulo.sql, 0037_contabil_periodos.sql, 0038_monitoramento.sql, 0039_contabil_lote.sql, 0040_perfil.sql, 0041_legislacao.sql, 0042_legislacao_busca.sql
+-- Gerado em 2026-12-24T17:54:59.005Z
+-- Inclui: 0001_core_perfis_e_permissoes.sql, 0002_legalizacao_empresas.sql, 0003_dados_administrativos.sql, 0004_auditoria_e_importacao.sql, 0005_tabelas_referencia.sql, 0006_rls_politicas.sql, 0007_rpc_estatisticas.sql, 0008_restringir_execucao_de_funcoes.sql, 0009_corrigir_tokens_nulos_auth_users.sql, 0010_permissoes_modulares.sql, 0011_atribuicoes.sql, 0012_colunas_por_usuario.sql, 0013_permitir_manutencao_sem_sessao.sql, 0014_revogar_gatilhos_novos.sql, 0015_controle_geral_processos.sql, 0016_planilha_personalizavel.sql, 0017_calendario_e_integracao.sql, 0018_notificacoes.sql, 0019_forum_da_meta.sql, 0020_referencias_brasil.sql, 0021_forum_tempo_real.sql, 0022_integracao_ficha_e_tempo_real.sql, 0023_designacao_somente_futuro.sql, 0024_permissoes_colunas_e_opcoes.sql, 0025_agenda_central.sql, 0026_empresas_situacao_e_movimentacoes.sql, 0027_tarefas.sql, 0028_prospeccao.sql, 0029_chat.sql, 0030_conhecimento.sql, 0031_ferramentas_e_arquivos.sql, 0032_chat_participante_protegido.sql, 0033_contabil.sql, 0034_contabil_estrutura.sql, 0035_ganho_capital.sql, 0036_contabil_modulo.sql, 0037_contabil_periodos.sql, 0038_monitoramento.sql, 0039_contabil_lote.sql, 0040_perfil.sql, 0041_legislacao.sql, 0042_legislacao_busca.sql, 0043_comercial.sql, 0044_comercial_fluxo.sql
 --
 -- Cole tudo de uma vez no SQL Editor do Supabase e execute.
 -- É seguro rodar mais de uma vez.
@@ -14089,6 +14089,2140 @@ begin
   return v_resultado;
 end;
 $$;
+
+
+-- ---------------------------------------------------------------------
+-- 0043_comercial.sql
+-- ---------------------------------------------------------------------
+
+-- =====================================================================
+-- PortalMPC — 0043 — Comercial (estrutura)
+-- ---------------------------------------------------------------------
+-- Módulo que segue a lógica das três planilhas do Comercial:
+--   · Planilha de Propostas          → tabela de honorários por regime, kits
+--                                       por profissão, textos e pacotes de CNAE
+--   · Planejamento Lucro Real        → 12 meses de receita, custos e despesas
+--   · Diagnóstico de Maturidade      → questionário 0–3, níveis e relatório
+-- e liga tudo ao que o portal já tem: Prospecção (lead), Legalização
+-- (empresa, processo), Integração de clientes, Tarefas, Agenda e ADM.
+--
+-- IMPORTANTE: preços, textos e questionário são dados internos do
+-- escritório. Eles NÃO ficam neste arquivo (o repositório é público):
+-- entram por carga (scripts/import-comercial.ts → supabase/seed/comercial/).
+--
+-- Acesso:
+--   tela.comercial             ver o módulo
+--   dados.comercial.editar     criar e alterar propostas, simulações,
+--                              planejamentos e diagnósticos
+--   dados.comercial.excluir    lixeira
+--   dados.comercial.tabelas    preços, kits, textos, questionários e CNAEs
+-- Ninguém recebe por padrão (o administrador já tem tudo).
+-- Proposta marcada como "restrita" só aparece para administradores.
+-- Excluir é sempre lógico (excluida_em).
+-- =====================================================================
+
+-- ---------------------------------------------------------------------
+-- 1. Catálogo: serviços, preços, kits, textos, CNAEs, questionários
+-- ---------------------------------------------------------------------
+create table if not exists public.comercial_servicos (
+  id               uuid primary key default gen_random_uuid(),
+  chave            text not null unique,
+  nome             text not null,
+  -- mensal = entra no honorário do mês · pontual = cobrado uma vez
+  grupo            text not null default 'mensal',
+  -- honorario = trabalho da casa · repasse = taxa pública ou de terceiro
+  natureza         text not null default 'honorario',
+  -- o que está incluído (sai na proposta impressa)
+  escopo           text not null default '',
+  observacao       text not null default '',
+  -- motivos em que o serviço entra sozinho / entra como opcional
+  motivos          text[] not null default '{}',
+  motivos_opcional text[] not null default '{}',
+  -- só quando há estabelecimento físico
+  exige_local      boolean not null default false,
+  -- ao implantar a proposta, abre este processo no Controle Legalização
+  processo_tipo    text,
+  processo_orgao   text,
+  ordem            integer not null default 0,
+  ativo            boolean not null default true,
+  atualizado_por   uuid references public.profiles (id) on delete set null,
+  created_at       timestamptz not null default now(),
+  updated_at       timestamptz not null default now(),
+  constraint comercial_servicos_chave check (chave ~ '^[a-z0-9_]{2,60}$'),
+  constraint comercial_servicos_nome check (length(btrim(nome)) between 1 and 120),
+  constraint comercial_servicos_grupo check (grupo in ('mensal', 'pontual')),
+  constraint comercial_servicos_natureza check (natureza in ('honorario', 'repasse')),
+  constraint comercial_servicos_textos check (length(escopo) <= 4000 and length(observacao) <= 600)
+);
+
+create table if not exists public.comercial_precos (
+  id             uuid primary key default gen_random_uuid(),
+  servico_id     uuid not null references public.comercial_servicos (id) on delete cascade,
+  regime         text not null,
+  -- valor cheio, por unidade (coluna "Valor" da planilha)
+  valor          numeric(12, 2) not null default 0,
+  -- quantidade de referência (coluna "Qt.")
+  quantidade     numeric(10, 2) not null default 1,
+  -- total com desconto (coluna "Total")
+  praticado      numeric(12, 2) not null default 0,
+  -- por_funcionario = cobra o valor por funcionário acima da franquia
+  cobranca       text not null default 'fixo',
+  franquia       integer not null default 0,
+  -- false = a casa não oferece este serviço neste regime
+  ativo          boolean not null default true,
+  atualizado_por uuid references public.profiles (id) on delete set null,
+  updated_at     timestamptz not null default now(),
+  constraint comercial_precos_unico unique (servico_id, regime),
+  constraint comercial_precos_regime check (regime in ('mei', 'simples', 'presumido', 'real')),
+  constraint comercial_precos_valores check (valor >= 0 and praticado >= 0 and quantidade > 0 and franquia >= 0),
+  constraint comercial_precos_cobranca check (cobranca in ('fixo', 'por_funcionario'))
+);
+
+create table if not exists public.comercial_kits (
+  id              uuid primary key default gen_random_uuid(),
+  chave           text not null unique,
+  nome            text not null,
+  conselho_sigla  text,
+  conselho_nome   text,
+  taxa_conselho   numeric(12, 2),
+  capital_ate     numeric(14, 2),
+  conselho_obs    text not null default '',
+  -- chaves de comercial_servicos na ordem da proposta; 'conselho' = a taxa deste kit
+  servicos        text[] not null default '{}',
+  -- aviso mostrado a quem usa o kit (divergência a confirmar)
+  conferir        text not null default '',
+  ano_referencia  integer,
+  cnae_pacote_id  uuid,
+  ordem           integer not null default 0,
+  ativo           boolean not null default true,
+  atualizado_por  uuid references public.profiles (id) on delete set null,
+  created_at      timestamptz not null default now(),
+  updated_at      timestamptz not null default now(),
+  constraint comercial_kits_chave check (chave ~ '^[a-z0-9_]{2,60}$'),
+  constraint comercial_kits_nome check (length(btrim(nome)) between 1 and 80),
+  constraint comercial_kits_valores check (coalesce(taxa_conselho, 0) >= 0 and coalesce(capital_ate, 0) >= 0)
+);
+
+create table if not exists public.comercial_textos (
+  id             uuid primary key default gen_random_uuid(),
+  chave          text not null unique,
+  titulo         text not null,
+  canal          text not null default 'whatsapp',
+  momento        text not null default 'outro',
+  corpo          text not null default '',
+  -- true = rascunho sugerido pelo portal, ainda não revisado pela equipe
+  sugestao       boolean not null default false,
+  ordem          integer not null default 0,
+  ativo          boolean not null default true,
+  atualizado_por uuid references public.profiles (id) on delete set null,
+  created_at     timestamptz not null default now(),
+  updated_at     timestamptz not null default now(),
+  constraint comercial_textos_titulo check (length(btrim(titulo)) between 1 and 120),
+  constraint comercial_textos_canal check (canal in ('whatsapp', 'email', 'proposta')),
+  constraint comercial_textos_momento check (momento in ('envio', 'retorno', 'validade', 'aceite', 'recusa', 'apresentacao', 'condicoes', 'contrato', 'diagnostico', 'outro')),
+  constraint comercial_textos_corpo check (length(corpo) <= 60000)
+);
+
+create table if not exists public.comercial_cnae_pacotes (
+  id             uuid primary key default gen_random_uuid(),
+  titulo         text not null,
+  area           text,
+  -- [{ codigo, descricao, anexos[], principal, dispensa, rt, crea, obs, conferir }]
+  itens          jsonb not null default '[]'::jsonb,
+  observacao     text not null default '',
+  origem         text not null default 'portal',
+  ordem          integer not null default 0,
+  ativo          boolean not null default true,
+  texto_busca    text not null default '',
+  criado_por     uuid references public.profiles (id) on delete set null default auth.uid(),
+  atualizado_por uuid references public.profiles (id) on delete set null,
+  created_at     timestamptz not null default now(),
+  updated_at     timestamptz not null default now(),
+  constraint comercial_cnae_titulo check (length(btrim(titulo)) between 1 and 160),
+  constraint comercial_cnae_itens check (jsonb_typeof(itens) = 'array' and jsonb_array_length(itens) <= 60),
+  constraint comercial_cnae_origem check (origem in ('planilha', 'portal'))
+);
+
+do $$
+begin
+  if not exists (select 1 from pg_constraint where conname = 'comercial_kits_cnae_fkey') then
+    alter table public.comercial_kits
+      add constraint comercial_kits_cnae_fkey foreign key (cnae_pacote_id)
+      references public.comercial_cnae_pacotes (id) on delete set null;
+  end if;
+end $$;
+
+create table if not exists public.comercial_diagnostico_modelos (
+  id             uuid primary key default gen_random_uuid(),
+  nome           text not null,
+  segmento       text,
+  descricao      text not null default '',
+  -- { escala[], niveis[], situacoes, dimensoes[{ id, nome, curto, objetivo, perguntas[{ id, texto, acao }] }], reflexoes[], conclusao }
+  estrutura      jsonb not null,
+  origem         text not null default 'portal',
+  ordem          integer not null default 0,
+  ativo          boolean not null default true,
+  criado_por     uuid references public.profiles (id) on delete set null default auth.uid(),
+  atualizado_por uuid references public.profiles (id) on delete set null,
+  created_at     timestamptz not null default now(),
+  updated_at     timestamptz not null default now(),
+  constraint comercial_modelos_nome check (length(btrim(nome)) between 1 and 160),
+  constraint comercial_modelos_estrutura check (jsonb_typeof(estrutura) = 'object' and jsonb_typeof(estrutura -> 'dimensoes') = 'array'),
+  constraint comercial_modelos_origem check (origem in ('planilha', 'portal'))
+);
+
+/** Meta do mês (opcional): quem define é o administrador. */
+create table if not exists public.comercial_metas (
+  mes            text primary key,
+  honorarios     numeric(12, 2),
+  clientes       integer,
+  atualizado_por uuid references public.profiles (id) on delete set null,
+  updated_at     timestamptz not null default now(),
+  constraint comercial_metas_mes check (mes ~ '^\d{4}-(0[1-9]|1[0-2])$'),
+  constraint comercial_metas_valores check (coalesce(honorarios, 0) >= 0 and coalesce(clientes, 0) >= 0)
+);
+
+-- ---------------------------------------------------------------------
+-- 2. Documentos do cliente
+-- ---------------------------------------------------------------------
+create table if not exists public.comercial_diagnosticos (
+  id                  uuid primary key default gen_random_uuid(),
+  modelo_id           uuid references public.comercial_diagnostico_modelos (id) on delete set null,
+  lead_id             uuid references public.prospeccao_leads (id) on delete set null,
+  empresa_id          uuid references public.legalizacao_empresas (id) on delete set null,
+  cliente_nome        text not null,
+  segmento            text,
+  participantes       text not null default '',
+  data                date not null default public.hoje_brasil(),
+  responsavel_id      uuid references public.profiles (id) on delete set null,
+  status              text not null default 'em_andamento',
+  -- cópia do questionário no dia: mudar o modelo depois não altera o resultado
+  estrutura           jsonb not null,
+  respostas           jsonb not null default '{}'::jsonb,
+  comentarios         jsonb not null default '{}'::jsonb,
+  reflexoes           jsonb not null default '{}'::jsonb,
+  parecer             text not null default '',
+  -- plano de ação: [{ id, dimensao, pergunta, acao, prazo, responsavel_id, tarefa_id }]
+  plano               jsonb not null default '[]'::jsonb,
+  -- calculado pelo banco a partir da estrutura e das respostas
+  resultado           jsonb not null default '{}'::jsonb,
+  pontos              integer not null default 0,
+  maximo              integer not null default 0,
+  respondidas         integer not null default 0,
+  perguntas           integer not null default 0,
+  percentual          numeric(5, 2) not null default 0,
+  nivel               text,
+  texto_busca         text not null default '',
+  criado_por          uuid references public.profiles (id) on delete set null default auth.uid(),
+  criado_por_nome     text,
+  atualizado_por      uuid references public.profiles (id) on delete set null,
+  atualizado_por_nome text,
+  excluida_em         timestamptz,
+  excluida_por        uuid references public.profiles (id) on delete set null,
+  created_at          timestamptz not null default now(),
+  updated_at          timestamptz not null default now(),
+  constraint comercial_diag_cliente check (length(btrim(cliente_nome)) between 1 and 160),
+  constraint comercial_diag_status check (status in ('em_andamento', 'concluido')),
+  constraint comercial_diag_objetos check (jsonb_typeof(estrutura) = 'object' and jsonb_typeof(respostas) = 'object'
+    and jsonb_typeof(comentarios) = 'object' and jsonb_typeof(reflexoes) = 'object'),
+  constraint comercial_diag_parecer check (length(parecer) <= 20000),
+  constraint comercial_diag_plano check (jsonb_typeof(plano) = 'array' and jsonb_array_length(plano) <= 100)
+);
+
+create table if not exists public.comercial_simulacoes (
+  id                  uuid primary key default gen_random_uuid(),
+  titulo              text not null,
+  cliente_nome        text,
+  lead_id             uuid references public.prospeccao_leads (id) on delete set null,
+  empresa_id          uuid references public.legalizacao_empresas (id) on delete set null,
+  ano                 integer not null,
+  entrada             jsonb not null default '{}'::jsonb,
+  resultado           jsonb not null default '{}'::jsonb,
+  observacoes         text not null default '',
+  texto_busca         text not null default '',
+  criado_por          uuid references public.profiles (id) on delete set null default auth.uid(),
+  criado_por_nome     text,
+  atualizado_por      uuid references public.profiles (id) on delete set null,
+  atualizado_por_nome text,
+  excluida_em         timestamptz,
+  excluida_por        uuid references public.profiles (id) on delete set null,
+  created_at          timestamptz not null default now(),
+  updated_at          timestamptz not null default now(),
+  constraint comercial_sim_titulo check (length(btrim(titulo)) between 1 and 160),
+  constraint comercial_sim_ano check (ano between 2020 and 2100),
+  constraint comercial_sim_objetos check (jsonb_typeof(entrada) = 'object' and jsonb_typeof(resultado) = 'object')
+);
+
+create table if not exists public.comercial_planejamentos (
+  id                  uuid primary key default gen_random_uuid(),
+  titulo              text not null,
+  cliente_nome        text not null,
+  lead_id             uuid references public.prospeccao_leads (id) on delete set null,
+  empresa_id          uuid references public.legalizacao_empresas (id) on delete set null,
+  ano                 integer not null,
+  -- [{ id, chave, rotulo, tipo, encargo, dedutivel, credito_ate_2026, credito_2027, valores[12], obs }]
+  linhas              jsonb not null default '[]'::jsonb,
+  premissas           jsonb not null default '{}'::jsonb,
+  resultado           jsonb not null default '{}'::jsonb,
+  parecer             text not null default '',
+  texto_busca         text not null default '',
+  criado_por          uuid references public.profiles (id) on delete set null default auth.uid(),
+  criado_por_nome     text,
+  atualizado_por      uuid references public.profiles (id) on delete set null,
+  atualizado_por_nome text,
+  excluida_em         timestamptz,
+  excluida_por        uuid references public.profiles (id) on delete set null,
+  created_at          timestamptz not null default now(),
+  updated_at          timestamptz not null default now(),
+  constraint comercial_plan_titulo check (length(btrim(titulo)) between 1 and 160),
+  constraint comercial_plan_cliente check (length(btrim(cliente_nome)) between 1 and 160),
+  constraint comercial_plan_ano check (ano between 2020 and 2100),
+  constraint comercial_plan_linhas check (jsonb_typeof(linhas) = 'array' and jsonb_array_length(linhas) <= 120),
+  constraint comercial_plan_objetos check (jsonb_typeof(premissas) = 'object' and jsonb_typeof(resultado) = 'object'),
+  constraint comercial_plan_parecer check (length(parecer) <= 20000)
+);
+
+create table if not exists public.comercial_propostas (
+  id                  uuid primary key default gen_random_uuid(),
+  -- numeração por ano: 0001/2026
+  ano                 integer not null default 0,
+  numero              integer not null default 0,
+  codigo              text generated always as (lpad(numero::text, greatest(4, length(numero::text)), '0') || '/' || ano::text) stored,
+  -- quantas vezes foi enviada (cada envio guarda a cópia do que foi mandado)
+  versao              integer not null default 0,
+  -- só administradores enxergam (ex.: reajuste de cliente atual)
+  restrita            boolean not null default false,
+
+  lead_id             uuid references public.prospeccao_leads (id) on delete set null,
+  empresa_id          uuid references public.legalizacao_empresas (id) on delete set null,
+  cliente_nome        text not null,
+  cliente_cnpj        text,
+  contato             text,
+  telefone            text,
+  whatsapp            text,
+  email               text,
+  cidade              text,
+  uf                  text,
+  segmento            text,
+
+  motivo              text not null default 'abertura',
+  regime              text not null default 'simples',
+  kit_id              uuid references public.comercial_kits (id) on delete set null,
+  kit_nome            text,
+  com_local           boolean not null default true,
+  funcionarios        integer not null default 0,
+  faturamento_mensal  numeric(14, 2),
+  capital_social      numeric(14, 2),
+  -- [{ codigo, descricao, anexo, principal }]
+  cnaes               jsonb not null default '[]'::jsonb,
+  -- [{ id, servico, grupo, natureza, descricao, detalhe, quantidade, unitario, tabela, valor, referencia, obs, opcional, processo_tipo, processo_orgao }]
+  itens               jsonb not null default '[]'::jsonb,
+
+  -- somas feitas pelo banco (opcionais ficam fora)
+  mensal_tabela       numeric(14, 2) not null default 0,
+  mensal              numeric(14, 2) not null default 0,
+  mensal_referencia   numeric(14, 2) not null default 0,
+  pontual_tabela      numeric(14, 2) not null default 0,
+  pontual             numeric(14, 2) not null default 0,
+  pontual_referencia  numeric(14, 2) not null default 0,
+  -- parte do pontual que é taxa pública ou de terceiro (não é receita da casa)
+  pontual_repasse     numeric(14, 2) not null default 0,
+
+  apresentacao        text not null default '',
+  condicoes           text not null default '',
+  observacoes         text not null default '',
+  nota_interna        text not null default '',
+  -- o que entra na proposta impressa
+  mostrar             jsonb not null default '{}'::jsonb,
+  -- [{ caminho, nome, tipo, tamanho }] no bucket privado (pasta comercial/<id>)
+  anexos              jsonb not null default '[]'::jsonb,
+
+  validade            date,
+  retorno_em          date,
+  retorno_hora        time,
+  retorno_feito       boolean not null default false,
+  -- com lead, o retorno é uma ação da Prospecção (evita item em dobro na agenda)
+  atividade_id        uuid references public.prospeccao_atividades (id) on delete set null,
+  responsavel_id      uuid references public.profiles (id) on delete set null default auth.uid(),
+
+  status              text not null default 'rascunho',
+  enviada_em          timestamptz,
+  canal_envio         text,
+  respondida_em       timestamptz,
+  motivo_recusa       text,
+
+  diagnostico_id      uuid references public.comercial_diagnosticos (id) on delete set null,
+  simulacao_id        uuid references public.comercial_simulacoes (id) on delete set null,
+  planejamento_id     uuid references public.comercial_planejamentos (id) on delete set null,
+
+  -- { em, por, por_nome, empresa_id, processos[], integracao_id, tarefas[], honorario }
+  implantacao         jsonb not null default '{}'::jsonb,
+
+  texto_busca         text not null default '',
+  criado_por          uuid references public.profiles (id) on delete set null default auth.uid(),
+  criado_por_nome     text,
+  atualizado_por      uuid references public.profiles (id) on delete set null,
+  atualizado_por_nome text,
+  excluida_em         timestamptz,
+  excluida_por        uuid references public.profiles (id) on delete set null,
+  created_at          timestamptz not null default now(),
+  updated_at          timestamptz not null default now(),
+
+  constraint comercial_prop_numero unique (ano, numero),
+  constraint comercial_prop_cliente check (length(btrim(cliente_nome)) between 1 and 160),
+  constraint comercial_prop_uf check (uf is null or uf ~ '^[A-Z]{2}$'),
+  constraint comercial_prop_motivo check (motivo in ('abertura', 'transferencia', 'alteracao', 'encerramento', 'avulso', 'reajuste')),
+  constraint comercial_prop_regime check (regime in ('mei', 'simples', 'presumido', 'real')),
+  constraint comercial_prop_status check (status in ('rascunho', 'enviada', 'em_negociacao', 'aceita', 'recusada', 'cancelada')),
+  constraint comercial_prop_listas check (jsonb_typeof(itens) = 'array' and jsonb_array_length(itens) <= 80
+    and jsonb_typeof(cnaes) = 'array' and jsonb_array_length(cnaes) <= 60
+    and jsonb_typeof(anexos) = 'array' and jsonb_array_length(anexos) <= 40),
+  constraint comercial_prop_objetos check (jsonb_typeof(mostrar) = 'object' and jsonb_typeof(implantacao) = 'object'),
+  constraint comercial_prop_numeros check (funcionarios between 0 and 100000 and coalesce(faturamento_mensal, 0) >= 0 and coalesce(capital_social, 0) >= 0),
+  constraint comercial_prop_textos check (length(apresentacao) <= 8000 and length(condicoes) <= 8000 and length(observacoes) <= 8000 and length(nota_interna) <= 8000)
+);
+
+/** Histórico da proposta: envios (com a cópia), contatos, respostas, implantação. */
+create table if not exists public.comercial_proposta_eventos (
+  id              uuid primary key default gen_random_uuid(),
+  proposta_id     uuid not null references public.comercial_propostas (id) on delete cascade,
+  tipo            text not null,
+  descricao       text not null default '',
+  dados           jsonb not null default '{}'::jsonb,
+  criado_por      uuid references public.profiles (id) on delete set null default auth.uid(),
+  criado_por_nome text,
+  created_at      timestamptz not null default now(),
+  constraint comercial_evento_tipo check (tipo in ('criada', 'alterada', 'enviada', 'contato', 'retorno', 'nota', 'aceita', 'recusada', 'cancelada', 'reaberta', 'implantacao'))
+);
+
+comment on table public.comercial_propostas is
+  'Propostas comerciais. Preços vêm de comercial_precos/comercial_kits; situação, envio e implantação só mudam pelas funções comercial_*.';
+
+create index if not exists comercial_prop_status_idx on public.comercial_propostas (status, updated_at desc) where excluida_em is null;
+create index if not exists comercial_prop_lead_idx on public.comercial_propostas (lead_id) where lead_id is not null;
+create index if not exists comercial_prop_empresa_idx on public.comercial_propostas (empresa_id) where empresa_id is not null;
+create index if not exists comercial_prop_atividade_idx on public.comercial_propostas (atividade_id) where atividade_id is not null;
+create index if not exists comercial_prop_resp_idx on public.comercial_propostas (responsavel_id);
+create index if not exists comercial_eventos_idx on public.comercial_proposta_eventos (proposta_id, created_at desc);
+create index if not exists comercial_diag_lead_idx on public.comercial_diagnosticos (lead_id) where lead_id is not null;
+create index if not exists comercial_diag_empresa_idx on public.comercial_diagnosticos (empresa_id) where empresa_id is not null;
+create index if not exists comercial_sim_lead_idx on public.comercial_simulacoes (lead_id) where lead_id is not null;
+create index if not exists comercial_sim_empresa_idx on public.comercial_simulacoes (empresa_id) where empresa_id is not null;
+create index if not exists comercial_plan_lead_idx on public.comercial_planejamentos (lead_id) where lead_id is not null;
+create index if not exists comercial_plan_empresa_idx on public.comercial_planejamentos (empresa_id) where empresa_id is not null;
+
+-- ---------------------------------------------------------------------
+-- 3. Permissões (o administrador concede em Usuários → Permissões)
+-- ---------------------------------------------------------------------
+insert into public.permissoes_catalogo (chave, rotulo, descricao, grupo, rota, somente_admin, ordem) values
+  ('tela.comercial',          'Comercial',                     'Propostas, simulador tributário, planejamento, diagnóstico e CNAEs.', 'telas', '/comercial', false, 6),
+  ('dados.comercial.editar',  'Criar e alterar no Comercial',  'Criar e alterar propostas, simulações, planejamentos e diagnósticos; enviar, aceitar e implantar.', 'dados', null, false, 69),
+  ('dados.comercial.excluir', 'Excluir no Comercial',          'Mandar propostas, simulações, planejamentos e diagnósticos para a lixeira (e restaurar).', 'dados', null, false, 70),
+  ('dados.comercial.tabelas', 'Alterar tabelas do Comercial',  'Tabela de honorários, kits por profissão, textos prontos, questionários e pacotes de CNAE.', 'dados', null, false, 71)
+on conflict (chave) do update
+  set rotulo = excluded.rotulo, descricao = excluded.descricao, grupo = excluded.grupo,
+      rota = excluded.rota, somente_admin = excluded.somente_admin, ordem = excluded.ordem, ativo = true;
+
+-- ---------------------------------------------------------------------
+-- 4. RLS
+-- ---------------------------------------------------------------------
+do $$
+declare t text;
+begin
+  foreach t in array array['comercial_servicos', 'comercial_precos', 'comercial_kits', 'comercial_textos',
+                           'comercial_cnae_pacotes', 'comercial_diagnostico_modelos', 'comercial_metas',
+                           'comercial_diagnosticos', 'comercial_simulacoes', 'comercial_planejamentos',
+                           'comercial_propostas', 'comercial_proposta_eventos'] loop
+    execute format('alter table public.%I enable row level security', t);
+    execute format('revoke all on table public.%I from anon', t);
+  end loop;
+
+  -- Catálogo: quem tem a tela lê; quem cuida das tabelas altera.
+  foreach t in array array['comercial_servicos', 'comercial_precos', 'comercial_kits', 'comercial_textos',
+                           'comercial_cnae_pacotes', 'comercial_diagnostico_modelos'] loop
+    if not exists (select 1 from pg_policies where schemaname = 'public' and tablename = t and policyname = t || '_select') then
+      execute format('create policy %I on public.%I for select to authenticated using (public.tem_permissao(''tela.comercial''))', t || '_select', t);
+      execute format('create policy %I on public.%I for insert to authenticated with check (public.tem_permissao(''dados.comercial.tabelas''))', t || '_insert', t);
+      execute format('create policy %I on public.%I for update to authenticated using (public.tem_permissao(''dados.comercial.tabelas'')) with check (public.tem_permissao(''dados.comercial.tabelas''))', t || '_update', t);
+    end if;
+  end loop;
+
+  -- Metas: todos do Comercial veem; só o administrador define.
+  if not exists (select 1 from pg_policies where schemaname = 'public' and tablename = 'comercial_metas') then
+    create policy comercial_metas_select on public.comercial_metas for select to authenticated
+      using (public.tem_permissao('tela.comercial'));
+    create policy comercial_metas_admin on public.comercial_metas for all to authenticated
+      using (public.is_admin()) with check (public.is_admin());
+  end if;
+
+  -- Documentos: lixeira só para quem pode excluir. Sem política de DELETE.
+  foreach t in array array['comercial_diagnosticos', 'comercial_simulacoes', 'comercial_planejamentos'] loop
+    if not exists (select 1 from pg_policies where schemaname = 'public' and tablename = t and policyname = t || '_select') then
+      execute format('create policy %I on public.%I for select to authenticated using (public.tem_permissao(''tela.comercial'') and (excluida_em is null or public.tem_permissao(''dados.comercial.excluir'')))', t || '_select', t);
+      execute format('create policy %I on public.%I for insert to authenticated with check (public.tem_permissao(''tela.comercial'') and public.tem_permissao(''dados.comercial.editar'') and excluida_em is null)', t || '_insert', t);
+      execute format('create policy %I on public.%I for update to authenticated using (public.tem_permissao(''tela.comercial'') and (public.tem_permissao(''dados.comercial.editar'') or public.tem_permissao(''dados.comercial.excluir''))) with check (public.tem_permissao(''tela.comercial'') and (public.tem_permissao(''dados.comercial.editar'') or public.tem_permissao(''dados.comercial.excluir'')))', t || '_update', t);
+    end if;
+  end loop;
+
+  -- Propostas: além disso, as restritas são só do administrador.
+  if not exists (select 1 from pg_policies where schemaname = 'public' and tablename = 'comercial_propostas') then
+    create policy comercial_propostas_select on public.comercial_propostas for select to authenticated
+      using (public.tem_permissao('tela.comercial') and (not restrita or public.is_admin())
+             and (excluida_em is null or public.tem_permissao('dados.comercial.excluir')));
+    create policy comercial_propostas_insert on public.comercial_propostas for insert to authenticated
+      with check (public.tem_permissao('tela.comercial') and public.tem_permissao('dados.comercial.editar')
+                  and (not restrita or public.is_admin()) and excluida_em is null);
+    create policy comercial_propostas_update on public.comercial_propostas for update to authenticated
+      using (public.tem_permissao('tela.comercial') and (not restrita or public.is_admin())
+             and (public.tem_permissao('dados.comercial.editar') or public.tem_permissao('dados.comercial.excluir')))
+      with check (public.tem_permissao('tela.comercial') and (not restrita or public.is_admin())
+             and (public.tem_permissao('dados.comercial.editar') or public.tem_permissao('dados.comercial.excluir')));
+  end if;
+
+  -- Histórico: vê quem vê a proposta (a subconsulta passa pela RLS dela). Só as funções gravam.
+  if not exists (select 1 from pg_policies where schemaname = 'public' and tablename = 'comercial_proposta_eventos') then
+    create policy comercial_eventos_select on public.comercial_proposta_eventos for select to authenticated
+      using (exists (select 1 from public.comercial_propostas p where p.id = proposta_id));
+  end if;
+
+  -- As tabelas legais (Simples, INSS, IRRF…) são as mesmas das Ferramentas.
+  if not exists (select 1 from pg_policies where schemaname = 'public' and tablename = 'ferramentas_tabelas' and policyname = 'ferramentas_tabelas_comercial') then
+    create policy ferramentas_tabelas_comercial on public.ferramentas_tabelas for select to authenticated
+      using (public.tem_permissao('tela.comercial'));
+  end if;
+end $$;
+
+-- ---------------------------------------------------------------------
+-- 5. Carimbos e cálculos
+-- ---------------------------------------------------------------------
+/** Autoria, lixeira e permissão de edição dos documentos do Comercial. */
+create or replace function public.comercial_carimbo()
+returns trigger
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  v_uid uuid := (select auth.uid());
+  v_nome text := (select nome from public.profiles where id = (select auth.uid()));
+  -- não contam como alteração de conteúdo
+  -- (codigo é coluna gerada: ainda não tem valor em NEW neste ponto)
+  v_fora text[] := array['updated_at', 'created_at', 'criado_por', 'criado_por_nome', 'atualizado_por', 'atualizado_por_nome',
+                         'excluida_em', 'excluida_por', 'texto_busca', 'codigo'];
+  v_antes jsonb;
+  v_depois jsonb;
+  k text;
+begin
+  if tg_op = 'INSERT' then
+    if v_uid is not null then new.criado_por := v_uid; end if;
+    new.criado_por_nome := coalesce((select nome from public.profiles where id = new.criado_por), new.criado_por_nome);
+    new.atualizado_por := new.criado_por;
+    new.atualizado_por_nome := new.criado_por_nome;
+    new.excluida_em := null;
+    new.excluida_por := null;
+    new.created_at := now();
+    new.updated_at := now();
+    return new;
+  end if;
+
+  if new.criado_por is not null then new.criado_por := old.criado_por; end if;
+  new.criado_por_nome := old.criado_por_nome;
+  new.created_at := old.created_at;
+
+  if new.excluida_em is distinct from old.excluida_em then
+    if v_uid is not null and not public.tem_permissao('dados.comercial.excluir') then
+      raise exception 'Você não tem permissão para excluir itens do Comercial.' using errcode = '42501';
+    end if;
+    new.excluida_em := case when new.excluida_em is null then null else now() end;
+    new.excluida_por := case when new.excluida_em is null then null else v_uid end;
+  elsif new.excluida_por is not null then
+    new.excluida_por := old.excluida_por;
+  end if;
+
+  v_antes := to_jsonb(old) - v_fora;
+  v_depois := to_jsonb(new) - v_fora;
+  -- Vínculo desfeito porque o outro registro foi excluído (lead, empresa,
+  -- pessoa…): não é edição do Comercial e não pode travar a outra tela.
+  foreach k in array array['lead_id', 'empresa_id', 'responsavel_id', 'atividade_id', 'kit_id', 'modelo_id',
+                           'diagnostico_id', 'simulacao_id', 'planejamento_id'] loop
+    if v_depois ? k and v_depois -> k = 'null'::jsonb then
+      v_antes := v_antes - k;
+      v_depois := v_depois - k;
+    end if;
+  end loop;
+
+  if v_antes is distinct from v_depois then
+    if v_uid is not null and not public.tem_permissao('dados.comercial.editar')
+       and coalesce(current_setting('portal.comercial', true), '') <> '1' then
+      raise exception 'Você não tem permissão para alterar o Comercial.' using errcode = '42501';
+    end if;
+    if old.excluida_em is not null and new.excluida_em is not null then
+      raise exception 'Restaure o item da lixeira antes de alterá-lo.' using errcode = '22023';
+    end if;
+    new.updated_at := now();
+    new.atualizado_por := coalesce(v_uid, old.atualizado_por);
+    new.atualizado_por_nome := coalesce(v_nome, old.atualizado_por_nome);
+  else
+    new.updated_at := old.updated_at;
+    if new.atualizado_por is not null then new.atualizado_por := old.atualizado_por; end if;
+    new.atualizado_por_nome := old.atualizado_por_nome;
+  end if;
+  return new;
+end;
+$$;
+
+/** Tabelas de apoio: quem alterou e quando. */
+create or replace function public.comercial_catalogo_carimbo()
+returns trigger
+language plpgsql security definer set search_path = ''
+as $$
+begin
+  new.updated_at := now();
+  new.atualizado_por := coalesce((select auth.uid()), new.atualizado_por);
+  if tg_table_name = 'comercial_cnae_pacotes' then
+    new.titulo := btrim(new.titulo);
+    new.texto_busca := public.texto_normalizado(concat_ws(' ', new.titulo, new.area, new.observacao,
+      (select string_agg(concat_ws(' ', i ->> 'codigo', regexp_replace(coalesce(i ->> 'codigo', ''), '\D', '', 'g'), i ->> 'descricao', i ->> 'obs'), ' ')
+       from jsonb_array_elements(new.itens) i)));
+  end if;
+  return new;
+end;
+$$;
+
+/**
+ * Resultado do diagnóstico, igual à aba "Dashboard" da planilha: soma por
+ * dimensão, % do máximo, situação (Crítico / Atenção / Adequado) e nível.
+ * Pergunta sem resposta conta 0 na soma e aparece em "respondidas".
+ */
+create or replace function public.comercial_diagnostico_resumo(p_estrutura jsonb, p_respostas jsonb)
+returns jsonb
+language plpgsql immutable set search_path = ''
+as $$
+declare
+  d jsonb;
+  q jsonb;
+  v_topo numeric := coalesce((select max((e ->> 'nota')::numeric) from jsonb_array_elements(coalesce(p_estrutura -> 'escala', '[]'::jsonb)) e), 3);
+  v_critico numeric := coalesce((p_estrutura -> 'situacoes' ->> 'critico_ate')::numeric, 40);
+  v_atencao numeric := coalesce((p_estrutura -> 'situacoes' ->> 'atencao_ate')::numeric, 70);
+  v_lista jsonb := '[]'::jsonb;
+  v_total numeric := 0; v_max numeric := 0; v_resp integer := 0; v_qtd integer := 0;
+  dt numeric; dm numeric; dr integer; dq integer; v_nota numeric; v_pct numeric;
+  v_nivel text; v_caract text;
+begin
+  for d in select * from jsonb_array_elements(coalesce(p_estrutura -> 'dimensoes', '[]'::jsonb)) loop
+    dt := 0; dm := 0; dr := 0; dq := 0;
+    for q in select * from jsonb_array_elements(coalesce(d -> 'perguntas', '[]'::jsonb)) loop
+      dq := dq + 1;
+      dm := dm + v_topo;
+      if jsonb_typeof(p_respostas -> (q ->> 'id')) = 'number' then
+        v_nota := least(v_topo, greatest(0, (p_respostas ->> (q ->> 'id'))::numeric));
+        dt := dt + v_nota;
+        dr := dr + 1;
+      end if;
+    end loop;
+    v_pct := case when dm > 0 then round(dt * 100 / dm, 2) else 0 end;
+    v_lista := v_lista || jsonb_build_object('id', d ->> 'id', 'nome', coalesce(d ->> 'curto', d ->> 'nome'), 'pontos', dt, 'maximo', dm,
+      'percentual', v_pct, 'respondidas', dr, 'perguntas', dq,
+      'situacao', case when dr = 0 then 'sem_resposta' when v_pct <= v_critico then 'critico' when v_pct <= v_atencao then 'atencao' else 'adequado' end);
+    v_total := v_total + dt; v_max := v_max + dm; v_resp := v_resp + dr; v_qtd := v_qtd + dq;
+  end loop;
+  v_pct := case when v_max > 0 then round(v_total * 100 / v_max, 2) else 0 end;
+  -- As faixas da planilha são em pontos (0–21, 22–42…): cada nível guarda o limite em % do máximo.
+  select n ->> 'nome', n ->> 'caracteristica' into v_nivel, v_caract
+  from jsonb_array_elements(coalesce(p_estrutura -> 'niveis', '[]'::jsonb)) n
+  where v_pct <= (n ->> 'ate')::numeric
+  order by (n ->> 'ate')::numeric limit 1;
+  return jsonb_build_object('pontos', v_total, 'maximo', v_max, 'percentual', v_pct, 'respondidas', v_resp, 'perguntas', v_qtd,
+    'nivel', v_nivel, 'caracteristica', v_caract, 'dimensoes', v_lista);
+end;
+$$;
+
+create or replace function public.comercial_diagnostico_calculo()
+returns trigger
+language plpgsql security definer set search_path = ''
+as $$
+begin
+  new.cliente_nome := btrim(new.cliente_nome);
+  new.segmento := nullif(btrim(coalesce(new.segmento, '')), '');
+  new.resultado := public.comercial_diagnostico_resumo(new.estrutura, new.respostas);
+  new.pontos := (new.resultado ->> 'pontos')::numeric::integer;
+  new.maximo := (new.resultado ->> 'maximo')::numeric::integer;
+  new.percentual := (new.resultado ->> 'percentual')::numeric;
+  new.respondidas := (new.resultado ->> 'respondidas')::integer;
+  new.perguntas := (new.resultado ->> 'perguntas')::integer;
+  new.nivel := case when new.respondidas > 0 then new.resultado ->> 'nivel' end;
+  new.texto_busca := public.texto_normalizado(concat_ws(' ', new.cliente_nome, new.segmento, new.participantes, new.nivel));
+  return new;
+end;
+$$;
+
+create or replace function public.comercial_documento_texto()
+returns trigger
+language plpgsql security definer set search_path = ''
+as $$
+begin
+  new.titulo := btrim(new.titulo);
+  new.cliente_nome := nullif(btrim(coalesce(new.cliente_nome, '')), '');
+  new.texto_busca := public.texto_normalizado(concat_ws(' ', new.titulo, new.cliente_nome, new.ano::text));
+  return new;
+end;
+$$;
+
+/** Numeração, somas e proteção da situação da proposta. */
+create or replace function public.comercial_proposta_calculo()
+returns trigger
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  -- As funções comercial_* ligam esta marca; pela API ninguém consegue ligá-la.
+  v_rpc boolean := coalesce(current_setting('portal.comercial', true), '') = '1';
+  v_livres text[] := array['nota_interna', 'anexos', 'empresa_id', 'lead_id', 'responsavel_id', 'atividade_id', 'kit_id', 'diagnostico_id',
+                           'simulacao_id', 'planejamento_id', 'updated_at', 'atualizado_por', 'atualizado_por_nome', 'criado_por',
+                           'excluida_em', 'excluida_por', 'texto_busca', 'codigo', 'retorno_em', 'retorno_hora', 'retorno_feito'];
+begin
+  new.cliente_nome := btrim(new.cliente_nome);
+  new.cliente_cnpj := nullif(upper(regexp_replace(coalesce(new.cliente_cnpj, ''), '[^0-9A-Za-z]', '', 'g')), '');
+  new.uf := nullif(upper(btrim(coalesce(new.uf, ''))), '');
+  new.email := nullif(lower(btrim(coalesce(new.email, ''))), '');
+
+  if tg_op = 'INSERT' then
+    new.ano := extract(year from public.hoje_brasil())::integer;
+    perform pg_advisory_xact_lock(hashtext('comercial_propostas:' || new.ano::text));
+    new.numero := coalesce((select max(p.numero) from public.comercial_propostas p where p.ano = new.ano), 0) + 1;
+    new.versao := 0;
+    new.status := 'rascunho';
+    new.enviada_em := null;
+    new.canal_envio := null;
+    new.respondida_em := null;
+    new.motivo_recusa := null;
+    new.atividade_id := null;
+    new.implantacao := '{}'::jsonb;
+  else
+    new.ano := old.ano;
+    new.numero := old.numero;
+    if not v_rpc then
+      -- A ação da Prospecção que guardava o retorno foi excluída: não há mais retorno marcado.
+      if new.atividade_id is null and old.atividade_id is not null then
+        new.retorno_em := null;
+        new.retorno_hora := null;
+        new.retorno_feito := false;
+      end if;
+      if (new.status, new.versao, new.enviada_em, new.canal_envio, new.respondida_em, new.motivo_recusa, new.implantacao)
+         is distinct from
+         (old.status, old.versao, old.enviada_em, old.canal_envio, old.respondida_em, old.motivo_recusa, old.implantacao) then
+        raise exception 'A situação da proposta muda pelos botões Enviar, Aceitar, Recusar, Cancelar e Implantar.' using errcode = '42501';
+      end if;
+      if new.atividade_id is distinct from old.atividade_id and new.atividade_id is not null then
+        new.atividade_id := old.atividade_id;
+      end if;
+      if old.status in ('aceita', 'recusada', 'cancelada')
+         and (to_jsonb(new) - v_livres) is distinct from (to_jsonb(old) - v_livres) then
+        raise exception 'Esta proposta está encerrada. Reabra a proposta para alterá-la.' using errcode = '22023';
+      end if;
+    end if;
+  end if;
+
+  select
+    coalesce(sum((i ->> 'tabela')::numeric) filter (where i ->> 'grupo' = 'mensal'), 0),
+    coalesce(sum((i ->> 'valor')::numeric) filter (where i ->> 'grupo' = 'mensal'), 0),
+    coalesce(sum(coalesce((i ->> 'referencia')::numeric, (i ->> 'valor')::numeric)) filter (where i ->> 'grupo' = 'mensal'), 0),
+    coalesce(sum((i ->> 'tabela')::numeric) filter (where i ->> 'grupo' = 'pontual'), 0),
+    coalesce(sum((i ->> 'valor')::numeric) filter (where i ->> 'grupo' = 'pontual'), 0),
+    coalesce(sum(coalesce((i ->> 'referencia')::numeric, (i ->> 'valor')::numeric)) filter (where i ->> 'grupo' = 'pontual'), 0),
+    coalesce(sum((i ->> 'valor')::numeric) filter (where i ->> 'grupo' = 'pontual' and i ->> 'natureza' = 'repasse'), 0)
+  into new.mensal_tabela, new.mensal, new.mensal_referencia, new.pontual_tabela, new.pontual, new.pontual_referencia, new.pontual_repasse
+  from jsonb_array_elements(new.itens) i
+  where not coalesce((i ->> 'opcional')::boolean, false);
+
+  -- Restrita aparece só para administradores: o responsável também precisa ser um.
+  if new.restrita and new.responsavel_id is not null
+     and (tg_op = 'INSERT' or (new.restrita, new.responsavel_id) is distinct from (old.restrita, old.responsavel_id))
+     and not exists (select 1 from public.profiles p where p.id = new.responsavel_id and p.role = 'admin') then
+    raise exception 'Uma proposta restrita só pode ficar com um administrador.' using errcode = '22023';
+  end if;
+
+  if new.mensal < 0 or new.pontual < 0 then
+    raise exception 'O total da proposta não pode ser negativo.' using errcode = '22023';
+  end if;
+
+  new.texto_busca := public.texto_normalizado(concat_ws(' ', lpad(new.numero::text, 4, '0') || '/' || new.ano::text, new.numero::text,
+    new.cliente_nome, new.cliente_cnpj, new.contato, new.cidade, new.segmento, new.kit_nome, new.motivo, new.regime,
+    (select string_agg(concat_ws(' ', i ->> 'descricao'), ' ') from jsonb_array_elements(new.itens) i),
+    (select string_agg(concat_ws(' ', c ->> 'codigo', c ->> 'descricao'), ' ') from jsonb_array_elements(new.cnaes) c)));
+  return new;
+end;
+$$;
+
+/** Valor em reais no padrão brasileiro (para os textos de histórico). */
+create or replace function public.comercial_reais(p numeric)
+returns text language sql immutable set search_path = ''
+as $$
+  select 'R$ ' || translate(to_char(coalesce(p, 0), 'FM999G999G999G990D00'), ',.', '.,');
+$$;
+
+/** Depois de gravar: histórico e agenda (validade e retorno). */
+create or replace function public.comercial_proposta_depois()
+returns trigger
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  v_nome text := (select nome from public.profiles where id = (select auth.uid()));
+  v_viva boolean := new.excluida_em is null and new.status in ('enviada', 'em_negociacao');
+  v_link text := '/comercial/propostas/' || new.id::text;
+  v_processos integer;
+  v_tarefas integer;
+begin
+  if tg_op = 'INSERT' then
+    insert into public.comercial_proposta_eventos (proposta_id, tipo, descricao, criado_por, criado_por_nome)
+    values (new.id, 'criada', 'Proposta ' || new.codigo || ' criada.', new.criado_por, new.criado_por_nome);
+  elsif new.versao > 0 and new.status in ('enviada', 'em_negociacao')
+        and (new.mensal, new.pontual) is distinct from (old.mensal, old.pontual) then
+    insert into public.comercial_proposta_eventos (proposta_id, tipo, descricao, criado_por, criado_por_nome, dados)
+    values (new.id, 'alterada',
+      concat_ws(' · ',
+        case when new.mensal is distinct from old.mensal then 'Mensal de ' || public.comercial_reais(old.mensal) || ' para ' || public.comercial_reais(new.mensal) end,
+        case when new.pontual is distinct from old.pontual then 'Pontual de ' || public.comercial_reais(old.pontual) || ' para ' || public.comercial_reais(new.pontual) end),
+      (select auth.uid()), v_nome,
+      jsonb_build_object('mensal_antes', old.mensal, 'mensal', new.mensal, 'pontual_antes', old.pontual, 'pontual', new.pontual));
+  end if;
+
+  if tg_op = 'UPDATE' and new.implantacao is distinct from old.implantacao and new.implantacao <> '{}'::jsonb then
+    v_processos := jsonb_array_length(coalesce(new.implantacao -> 'processos', '[]'::jsonb)) - jsonb_array_length(coalesce(old.implantacao -> 'processos', '[]'::jsonb));
+    v_tarefas := jsonb_array_length(coalesce(new.implantacao -> 'tarefas', '[]'::jsonb)) - jsonb_array_length(coalesce(old.implantacao -> 'tarefas', '[]'::jsonb));
+    insert into public.comercial_proposta_eventos (proposta_id, tipo, descricao, criado_por, criado_por_nome, dados)
+    values (new.id, 'implantacao', coalesce(nullif(concat_ws(' · ',
+        case when new.implantacao ->> 'empresa_id' is distinct from old.implantacao ->> 'empresa_id' then
+          case when coalesce((new.implantacao ->> 'empresa_nova')::boolean, false) then 'Empresa cadastrada na Legalização' else 'Empresa vinculada' end end,
+        case when new.implantacao ? 'contabil' and not (old.implantacao ? 'contabil') then 'Empresa na Planilha Contábil' end,
+        case when v_processos > 0 then v_processos || case when v_processos = 1 then ' processo aberto' else ' processos abertos' end end,
+        case when new.implantacao ? 'integracao_id' and not (old.implantacao ? 'integracao_id') then 'Integração do cliente iniciada' end,
+        case when v_tarefas > 0 then v_tarefas || case when v_tarefas = 1 then ' tarefa criada' else ' tarefas criadas' end end,
+        case when new.implantacao ? 'honorario' and not (old.implantacao ? 'honorario') then 'Honorário gravado na Planilha ADM' end), ''), 'Implantação atualizada'),
+      (select auth.uid()), v_nome, new.implantacao);
+  end if;
+
+  -- Proposta passada para outra pessoa: ela fica sabendo.
+  if new.responsavel_id is not null and new.excluida_em is null
+     and (tg_op = 'INSERT' or new.responsavel_id is distinct from old.responsavel_id) then
+    perform public.notificar(new.responsavel_id, 'atribuicao', 'proposta_atribuida',
+      'Proposta no seu nome: ' || new.cliente_nome,
+      coalesce(v_nome, 'O portal') || ' passou a proposta ' || new.codigo || ' para você.',
+      v_link, 'normal', (select auth.uid()), 'comercial_propostas', new.id::text, null,
+      'comercial:proposta:' || new.id::text, '{}'::jsonb, true);
+  end if;
+
+  -- Validade na agenda enquanto a proposta espera resposta.
+  perform public.agenda_publicar(
+    p_modulo => 'comercial', p_tabela => 'comercial_propostas', p_id => new.id::text, p_chave => 'validade',
+    p_titulo => 'Proposta ' || new.codigo || ' vence — ' || new.cliente_nome,
+    p_data => case when v_viva then new.validade end,
+    p_responsaveis => array[new.responsavel_id], p_status => 'pendente', p_link => v_link, p_permissao => 'tela.comercial',
+    p_descricao => concat_ws(' · ', case when new.mensal > 0 and not new.restrita then public.comercial_reais(new.mensal) || '/mês' end,
+                             case when new.pontual > 0 and not new.restrita then public.comercial_reais(new.pontual) || ' pontual' end, 'Contato: ' || new.contato),
+    p_departamento => 'Matriz', p_categoria => 'Interna', p_empresa_id => new.empresa_id, p_empresa => new.cliente_nome,
+    p_privado => new.restrita, p_avisar => false, p_status_na_origem => false);
+
+  -- Retorno: com lead ele já está na agenda como ação da Prospecção.
+  perform public.agenda_publicar(
+    p_modulo => 'comercial', p_tabela => 'comercial_propostas', p_id => new.id::text, p_chave => 'retorno',
+    p_titulo => 'Retorno da proposta ' || new.codigo || ' — ' || new.cliente_nome,
+    p_data => case when new.excluida_em is null and new.atividade_id is null and (v_viva or new.retorno_feito) then new.retorno_em end,
+    p_hora => new.retorno_hora, p_responsaveis => array[new.responsavel_id],
+    p_status => case when new.retorno_feito then 'concluido' else 'pendente' end, p_link => v_link, p_permissao => 'tela.comercial',
+    p_descricao => concat_ws(' · ', 'Contato: ' || new.contato, coalesce(new.whatsapp, new.telefone), new.email),
+    p_departamento => 'Matriz', p_categoria => 'Interna', p_empresa_id => new.empresa_id, p_empresa => new.cliente_nome,
+    p_privado => new.restrita);
+  return null;
+end;
+$$;
+
+/** Concluir ou remarcar o retorno na Prospecção reflete na proposta. */
+create or replace function public.comercial_sinc_retorno()
+returns trigger
+language plpgsql security definer set search_path = ''
+as $$
+begin
+  if (new.concluida, new.data, new.hora) is distinct from (old.concluida, old.data, old.hora)
+     and coalesce(current_setting('portal.comercial', true), '') <> '1' then
+    begin
+      perform set_config('portal.comercial', '1', true);
+      update public.comercial_propostas
+         set retorno_feito = new.concluida, retorno_em = new.data, retorno_hora = new.hora
+       where atividade_id = new.id and status in ('enviada', 'em_negociacao');
+      perform set_config('portal.comercial', '', true);
+    exception when others then
+      -- A Prospecção nunca pode parar por causa do Comercial.
+      perform set_config('portal.comercial', '', true);
+      raise warning 'comercial_sinc_retorno: %', sqlerrm;
+    end;
+  end if;
+  return null;
+end;
+$$;
+
+/** O que é feito no Comercial para um lead aparece no histórico dele na Prospecção. */
+create or replace function public.comercial_historico_do_lead()
+returns trigger
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  v_linha jsonb := to_jsonb(new);
+  v_texto text;
+begin
+  if new.lead_id is null then return null; end if;
+  if tg_table_name = 'comercial_diagnosticos' then
+    if v_linha ->> 'status' = 'concluido' and (tg_op = 'INSERT' or to_jsonb(old) ->> 'status' <> 'concluido') then
+      v_texto := 'Diagnóstico de maturidade concluído: ' || round((v_linha ->> 'percentual')::numeric) || '%'
+                 || coalesce(' — ' || (v_linha ->> 'nivel'), '') || '.';
+    end if;
+  elsif tg_op = 'INSERT' then
+    v_texto := case tg_table_name when 'comercial_simulacoes' then 'Simulação tributária salva: ' else 'Planejamento tributário criado: ' end
+               || (v_linha ->> 'titulo') || '.';
+  end if;
+  if v_texto is not null then
+    begin
+      insert into public.prospeccao_atividades (lead_id, tipo, descricao, data, concluida, responsavel_id)
+      values (new.lead_id, 'nota', v_texto, public.hoje_brasil(), true, (select auth.uid()));
+    exception when others then
+      raise warning 'comercial_historico_do_lead: %', sqlerrm;
+    end;
+  end if;
+  return null;
+end;
+$$;
+
+/** Lixeira e restauração na auditoria (sem copiar o conteúdo inteiro). */
+create or replace function public.comercial_auditar_lixeira()
+returns trigger
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  v_uid uuid := (select auth.uid());
+  v_nome_doc text := coalesce(to_jsonb(new) ->> 'codigo', to_jsonb(new) ->> 'titulo', to_jsonb(new) ->> 'cliente_nome');
+begin
+  if new.excluida_em is distinct from old.excluida_em then
+    insert into public.audit_logs (usuario_id, usuario_email, usuario_nome, acao, tabela, registro_id,
+                                   dados_anteriores, dados_novos, campos_alterados, contexto)
+    select v_uid, p.email, p.nome, 'UPDATE'::public.audit_acao, tg_table_name, new.id::text,
+           jsonb_build_object('titulo', v_nome_doc, 'excluida_em', old.excluida_em),
+           jsonb_build_object('titulo', v_nome_doc, 'excluida_em', new.excluida_em),
+           array['excluida_em'],
+           jsonb_build_object('origem', 'trigger', 'evento', case when new.excluida_em is null then 'restaurar' else 'lixeira' end)
+    from (select 1) x left join public.profiles p on p.id = v_uid;
+  end if;
+  return null;
+end;
+$$;
+
+do $$
+declare f text;
+begin
+  foreach f in array array['comercial_carimbo', 'comercial_catalogo_carimbo', 'comercial_diagnostico_calculo', 'comercial_documento_texto',
+                           'comercial_proposta_calculo', 'comercial_proposta_depois', 'comercial_sinc_retorno', 'comercial_auditar_lixeira',
+                           'comercial_historico_do_lead'] loop
+    execute format('revoke all on function public.%I() from public, anon, authenticated', f);
+  end loop;
+end $$;
+revoke all on function public.comercial_diagnostico_resumo(jsonb, jsonb) from public, anon;
+grant execute on function public.comercial_diagnostico_resumo(jsonb, jsonb) to authenticated;
+revoke all on function public.comercial_reais(numeric) from public, anon;
+grant execute on function public.comercial_reais(numeric) to authenticated;
+
+-- Os gatilhos BEFORE disparam em ordem alfabética: a (autoria) antes de b (cálculo).
+create or replace trigger trg_comercial_a_carimbo before insert or update on public.comercial_propostas
+  for each row execute function public.comercial_carimbo();
+create or replace trigger trg_comercial_b_calculo before insert or update on public.comercial_propostas
+  for each row execute function public.comercial_proposta_calculo();
+create or replace trigger trg_comercial_proposta_depois after insert or update on public.comercial_propostas
+  for each row execute function public.comercial_proposta_depois();
+create or replace trigger trg_audit_comercial_propostas after insert or update or delete on public.comercial_propostas
+  for each row execute function public.registrar_auditoria();
+
+create or replace trigger trg_comercial_a_carimbo before insert or update on public.comercial_diagnosticos
+  for each row execute function public.comercial_carimbo();
+create or replace trigger trg_comercial_b_calculo before insert or update on public.comercial_diagnosticos
+  for each row execute function public.comercial_diagnostico_calculo();
+create or replace trigger trg_audit_comercial_diagnosticos after insert or delete on public.comercial_diagnosticos
+  for each row execute function public.registrar_auditoria();
+create or replace trigger trg_comercial_lixeira after update on public.comercial_diagnosticos
+  for each row execute function public.comercial_auditar_lixeira();
+
+create or replace trigger trg_comercial_a_carimbo before insert or update on public.comercial_simulacoes
+  for each row execute function public.comercial_carimbo();
+create or replace trigger trg_comercial_b_calculo before insert or update on public.comercial_simulacoes
+  for each row execute function public.comercial_documento_texto();
+create or replace trigger trg_audit_comercial_simulacoes after insert or delete on public.comercial_simulacoes
+  for each row execute function public.registrar_auditoria();
+create or replace trigger trg_comercial_lixeira after update on public.comercial_simulacoes
+  for each row execute function public.comercial_auditar_lixeira();
+
+create or replace trigger trg_comercial_a_carimbo before insert or update on public.comercial_planejamentos
+  for each row execute function public.comercial_carimbo();
+create or replace trigger trg_comercial_b_calculo before insert or update on public.comercial_planejamentos
+  for each row execute function public.comercial_documento_texto();
+create or replace trigger trg_audit_comercial_planejamentos after insert or delete on public.comercial_planejamentos
+  for each row execute function public.registrar_auditoria();
+create or replace trigger trg_comercial_lixeira after update on public.comercial_planejamentos
+  for each row execute function public.comercial_auditar_lixeira();
+
+do $$
+declare t text;
+begin
+  foreach t in array array['comercial_servicos', 'comercial_precos', 'comercial_kits', 'comercial_textos',
+                           'comercial_cnae_pacotes', 'comercial_diagnostico_modelos', 'comercial_metas'] loop
+    execute format('create or replace trigger trg_comercial_catalogo before insert or update on public.%I for each row execute function public.comercial_catalogo_carimbo()', t);
+    -- Toda mudança de preço, kit ou texto fica na auditoria.
+    execute format('create or replace trigger trg_audit_%s after insert or update or delete on public.%I for each row execute function public.registrar_auditoria()', t, t);
+  end loop;
+end $$;
+
+create or replace trigger trg_comercial_lead after insert or update on public.comercial_diagnosticos
+  for each row execute function public.comercial_historico_do_lead();
+create or replace trigger trg_comercial_lead after insert on public.comercial_simulacoes
+  for each row execute function public.comercial_historico_do_lead();
+create or replace trigger trg_comercial_lead after insert on public.comercial_planejamentos
+  for each row execute function public.comercial_historico_do_lead();
+
+create or replace trigger trg_comercial_sinc_retorno after update on public.prospeccao_atividades
+  for each row execute function public.comercial_sinc_retorno();
+
+
+-- ---------------------------------------------------------------------
+-- 0044_comercial_fluxo.sql
+-- ---------------------------------------------------------------------
+
+-- =====================================================================
+-- PortalMPC — 0044 — Comercial (fluxo e conexões com o portal)
+-- ---------------------------------------------------------------------
+-- O caminho da proposta e o que ela movimenta no resto do portal:
+--   enviar    → histórico com cópia do que foi mandado, etapa do lead na
+--               Prospecção, próximo retorno na agenda
+--   contato   → encerra o retorno pendente e marca o próximo
+--   aceitar   → lead vira cliente, administradores avisados
+--   recusar   → motivo registrado (e lead perdido, se for o caso)
+--   implantar → empresa na Legalização, processos no Controle Legalização,
+--               Integração de clientes, Tarefas e honorário na Planilha ADM
+-- `comercial_implantar` NÃO é security definer: cada gravação passa pela
+-- RLS e pelas permissões que a pessoa já tem em cada módulo.
+-- =====================================================================
+
+-- ---------------------------------------------------------------------
+-- 1. Apoio (uso interno)
+-- ---------------------------------------------------------------------
+create or replace function public.comercial_valores_texto(p_mensal numeric, p_pontual numeric)
+returns text language sql immutable set search_path = ''
+as $$
+  select coalesce(nullif(concat_ws(' + ',
+    case when p_mensal > 0 then public.comercial_reais(p_mensal) || '/mês' end,
+    case when p_pontual > 0 then public.comercial_reais(p_pontual) || ' pontual' end), ''), 'sem valor');
+$$;
+revoke all on function public.comercial_valores_texto(numeric, numeric) from public, anon;
+grant execute on function public.comercial_valores_texto(numeric, numeric) to authenticated;
+
+/** Valores para textos que saem do Comercial: proposta restrita não leva número. */
+create or replace function public.comercial_valores_de(p public.comercial_propostas)
+returns text language sql stable security definer set search_path = ''
+as $$
+  select case when p.restrita then 'valores restritos' else public.comercial_valores_texto(p.mensal, p.pontual) end;
+$$;
+revoke all on function public.comercial_valores_de(public.comercial_propostas) from public, anon, authenticated;
+
+/** Trava a proposta e confere quem chamou. Só as funções abaixo usam. */
+create or replace function public.comercial_proposta_para_acao(p_id uuid)
+returns public.comercial_propostas
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  p public.comercial_propostas;
+begin
+  if not (public.tem_permissao('tela.comercial') and public.tem_permissao('dados.comercial.editar')) then
+    raise exception 'Você não tem permissão para alterar propostas.' using errcode = '42501';
+  end if;
+  select * into p from public.comercial_propostas where id = p_id for update;
+  if not found or (p.restrita and not public.is_admin()) then
+    raise exception 'Proposta não encontrada.' using errcode = '22023';
+  end if;
+  if p.excluida_em is not null then
+    raise exception 'Restaure a proposta da lixeira antes de continuar.' using errcode = '22023';
+  end if;
+  return p;
+end;
+$$;
+
+create or replace function public.comercial_evento(p_proposta uuid, p_tipo text, p_descricao text, p_dados jsonb default '{}'::jsonb)
+returns void
+language sql security definer set search_path = ''
+as $$
+  insert into public.comercial_proposta_eventos (proposta_id, tipo, descricao, dados, criado_por, criado_por_nome)
+  values (p_proposta, p_tipo, left(coalesce(p_descricao, ''), 4000), coalesce(p_dados, '{}'::jsonb), (select auth.uid()),
+          (select nome from public.profiles where id = (select auth.uid())));
+$$;
+
+/**
+ * Encerra o retorno que estava marcado (na Prospecção ou na própria proposta).
+ * Se houve contato, a ação passa para o dia em que ele aconteceu: é dessa data
+ * que sai o "último contato" do lead. Sem contato (retorno desmarcado, proposta
+ * cancelada), a ação vira anotação e sai da agenda.
+ */
+create or replace function public.comercial_fechar_retorno(p public.comercial_propostas, p_resultado text, p_contato boolean default true, p_canal text default null)
+returns boolean
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  v_fechou boolean := false;
+begin
+  if p.atividade_id is not null then
+    update public.prospeccao_atividades
+       set concluida = true, concluida_em = now(), resultado = left(p_resultado, 1000),
+           hora = case when data = public.hoje_brasil() then hora end, data = public.hoje_brasil(),
+           agendada = p_contato,
+           tipo = case when not p_contato then 'nota' when p_canal in ('ligacao', 'whatsapp', 'email', 'reuniao', 'visita') then p_canal else tipo end
+     where id = p.atividade_id and not concluida;
+    v_fechou := found;
+  elsif p.retorno_em is not null and not p.retorno_feito then
+    v_fechou := true;
+  end if;
+  update public.comercial_propostas
+     set retorno_em = null, retorno_hora = null, retorno_feito = false, atividade_id = null
+   where id = p.id;
+  return v_fechou;
+end;
+$$;
+
+/** Marca o próximo retorno. Com lead, vira ação agendada da Prospecção. */
+create or replace function public.comercial_marcar_retorno(p public.comercial_propostas, p_data date, p_hora time, p_canal text)
+returns void
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  v_atividade uuid;
+begin
+  if p_data is null then return; end if;
+  if p_data < public.hoje_brasil() then
+    raise exception 'A data do retorno já passou.' using errcode = '22023';
+  end if;
+  if p.lead_id is not null then
+    insert into public.prospeccao_atividades (lead_id, tipo, descricao, data, hora, agendada, concluida, responsavel_id, valor)
+    values (p.lead_id, case when p_canal in ('ligacao', 'whatsapp', 'email', 'reuniao', 'visita') then p_canal else 'whatsapp' end,
+            'Retorno da proposta ' || p.codigo || ' (' || public.comercial_valores_de(p) || ').',
+            p_data, p_hora, true, false,
+            coalesce(p.responsavel_id, (select l.responsavel_id from public.prospeccao_leads l where l.id = p.lead_id)),
+            case when not p.restrita then nullif(p.mensal, 0) end)
+    returning id into v_atividade;
+  end if;
+  update public.comercial_propostas
+     set retorno_em = p_data, retorno_hora = p_hora, retorno_feito = false, atividade_id = v_atividade
+   where id = p.id;
+end;
+$$;
+
+/** Leva o lead para a etapa pedida, sem nunca andar para trás no funil. */
+create or replace function public.comercial_mover_lead(p_lead uuid, p_destino text, p_mensal numeric default null, p_motivo text default null)
+returns text
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  l public.prospeccao_leads;
+  a public.prospeccao_etapas;
+  d public.prospeccao_etapas;
+begin
+  if p_lead is null then return null; end if;
+  select * into l from public.prospeccao_leads where id = p_lead for update;
+  if not found then return null; end if;
+  select * into a from public.prospeccao_etapas where id = l.etapa_id;
+
+  if p_destino = 'proposta' then
+    select * into d from public.prospeccao_etapas e
+     where e.ativo and e.tipo = 'aberta' and public.texto_normalizado(e.nome) like 'proposta%' order by e.ordem limit 1;
+    if d.id is not null and (a.tipo <> 'aberta' or a.ordem >= d.ordem) then d := null; end if;
+  elsif p_destino = 'negociacao' then
+    select * into d from public.prospeccao_etapas e
+     where e.ativo and e.tipo = 'aberta' order by (public.texto_normalizado(e.nome) like '%negocia%') desc, e.ordem limit 1;
+    if a.tipo = 'aberta' then d := null; end if;
+  elsif p_destino in ('ganha', 'perdida') then
+    select * into d from public.prospeccao_etapas e where e.ativo and e.tipo = p_destino order by e.ordem limit 1;
+    if a.tipo = p_destino then d := null; end if;
+  end if;
+
+  update public.prospeccao_leads
+     set valor_estimado = coalesce(nullif(p_mensal, 0), valor_estimado),
+         etapa_id = coalesce(d.id, etapa_id),
+         ordem = case when d.id is not null then extract(epoch from now()) else ordem end,
+         motivo_perda = case when p_destino = 'perdida' then p_motivo else motivo_perda end
+   where id = l.id;
+  return d.nome;
+end;
+$$;
+
+do $$
+begin
+  revoke all on function public.comercial_proposta_para_acao(uuid) from public, anon, authenticated;
+  revoke all on function public.comercial_evento(uuid, text, text, jsonb) from public, anon, authenticated;
+  revoke all on function public.comercial_fechar_retorno(public.comercial_propostas, text, boolean, text) from public, anon, authenticated;
+  revoke all on function public.comercial_marcar_retorno(public.comercial_propostas, date, time, text) from public, anon, authenticated;
+  revoke all on function public.comercial_mover_lead(uuid, text, numeric, text) from public, anon, authenticated;
+end $$;
+
+-- ---------------------------------------------------------------------
+-- 2. Caminho da proposta
+-- ---------------------------------------------------------------------
+/** Registra o envio: guarda a cópia, avança o lead e marca o retorno. */
+create or replace function public.comercial_proposta_enviar(
+  p_id uuid, p_canal text default 'whatsapp', p_retorno date default null, p_hora time default null, p_mover_lead boolean default true)
+returns jsonb
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  p public.comercial_propostas;
+  v_etapa text;
+  v_canal text := case p_canal when 'whatsapp' then 'WhatsApp' when 'email' then 'e-mail' when 'reuniao' then 'reunião'
+                               when 'impresso' then 'impresso' else 'outro meio' end;
+begin
+  p := public.comercial_proposta_para_acao(p_id);
+  if p.status not in ('rascunho', 'enviada', 'em_negociacao') then
+    raise exception 'Reabra a proposta antes de enviar de novo.' using errcode = '22023';
+  end if;
+  if p.mensal = 0 and p.pontual = 0 then
+    raise exception 'A proposta está sem valor. Inclua ao menos um serviço antes de enviar.' using errcode = '22023';
+  end if;
+  perform set_config('portal.comercial', '1', true);
+  perform public.comercial_fechar_retorno(p, 'Proposta reenviada.');
+  update public.comercial_propostas
+     set versao = versao + 1, status = case when status = 'rascunho' then 'enviada' else status end,
+         enviada_em = now(), canal_envio = coalesce(nullif(p_canal, ''), 'outro')
+   where id = p.id returning * into p;
+
+  perform public.comercial_evento(p.id, 'enviada',
+    'Versão ' || p.versao || ' enviada por ' || v_canal || ' — ' || public.comercial_valores_texto(p.mensal, p.pontual) || '.',
+    jsonb_build_object('versao', p.versao, 'canal', p.canal_envio, 'mensal', p.mensal, 'mensal_tabela', p.mensal_tabela,
+      'pontual', p.pontual, 'pontual_tabela', p.pontual_tabela, 'itens', p.itens, 'cnaes', p.cnaes, 'regime', p.regime, 'motivo', p.motivo,
+      'validade', p.validade, 'apresentacao', p.apresentacao, 'condicoes', p.condicoes, 'observacoes', p.observacoes));
+
+  if p.lead_id is not null then
+    insert into public.prospeccao_atividades (lead_id, tipo, descricao, data, concluida, responsavel_id, valor)
+    values (p.lead_id, 'proposta',
+            'Proposta ' || p.codigo || ' (versão ' || p.versao || ') enviada por ' || v_canal || ' — ' || public.comercial_valores_de(p) || '.',
+            public.hoje_brasil(), true, p.responsavel_id, case when not p.restrita then coalesce(nullif(p.mensal, 0), nullif(p.pontual, 0)) end);
+    v_etapa := public.comercial_mover_lead(p.lead_id, case when p_mover_lead then 'proposta' else '' end, case when not p.restrita then p.mensal end);
+  end if;
+  perform public.comercial_marcar_retorno(p, p_retorno, p_hora, p_canal);
+  perform set_config('portal.comercial', '', true);
+  return jsonb_build_object('ok', true, 'codigo', p.codigo, 'versao', p.versao, 'etapa', v_etapa);
+end;
+$$;
+
+/** Conversa com o cliente: encerra o retorno pendente e marca o próximo. */
+create or replace function public.comercial_proposta_contato(
+  p_id uuid, p_canal text, p_resumo text, p_proximo date default null, p_hora time default null, p_negociando boolean default true)
+returns jsonb
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  p public.comercial_propostas;
+  v_tinha_atividade boolean;
+begin
+  p := public.comercial_proposta_para_acao(p_id);
+  if p.status not in ('rascunho', 'enviada', 'em_negociacao') then
+    raise exception 'Esta proposta já foi encerrada.' using errcode = '22023';
+  end if;
+  if length(btrim(coalesce(p_resumo, ''))) = 0 then
+    raise exception 'Escreva o que foi conversado.' using errcode = '22023';
+  end if;
+  perform set_config('portal.comercial', '1', true);
+  v_tinha_atividade := p.atividade_id is not null
+    and exists (select 1 from public.prospeccao_atividades a where a.id = p.atividade_id and not a.concluida);
+  perform public.comercial_fechar_retorno(p, p_resumo, true, p_canal);
+  -- Sem ação pendente para concluir, o contato entra como registro novo do lead.
+  if p.lead_id is not null and not v_tinha_atividade then
+    insert into public.prospeccao_atividades (lead_id, tipo, descricao, data, concluida, responsavel_id)
+    values (p.lead_id, case when p_canal in ('ligacao', 'whatsapp', 'email', 'reuniao', 'visita') then p_canal else 'nota' end,
+            'Proposta ' || p.codigo || ': ' || left(btrim(p_resumo), 1500), public.hoje_brasil(), true, p.responsavel_id);
+  end if;
+  if p_negociando and p.status = 'enviada' then
+    update public.comercial_propostas set status = 'em_negociacao' where id = p.id returning * into p;
+  end if;
+  perform public.comercial_evento(p.id, 'contato', btrim(p_resumo), jsonb_build_object('canal', p_canal, 'proximo', p_proximo, 'hora', p_hora));
+  perform public.comercial_marcar_retorno(p, p_proximo, p_hora, p_canal);
+  perform set_config('portal.comercial', '', true);
+  return jsonb_build_object('ok', true);
+end;
+$$;
+
+/** Marca, muda ou desmarca (data vazia) o próximo retorno. */
+create or replace function public.comercial_proposta_retorno(p_id uuid, p_data date, p_hora time default null)
+returns jsonb
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  p public.comercial_propostas;
+begin
+  p := public.comercial_proposta_para_acao(p_id);
+  if p.status not in ('enviada', 'em_negociacao') then
+    raise exception 'O retorno é marcado depois que a proposta foi enviada.' using errcode = '22023';
+  end if;
+  perform set_config('portal.comercial', '1', true);
+  if p_data is not null and p.atividade_id is not null
+     and exists (select 1 from public.prospeccao_atividades a where a.id = p.atividade_id and not a.concluida) then
+    if p_data < public.hoje_brasil() then
+      raise exception 'A data do retorno já passou.' using errcode = '22023';
+    end if;
+    update public.prospeccao_atividades set data = p_data, hora = p_hora where id = p.atividade_id;
+    update public.comercial_propostas set retorno_em = p_data, retorno_hora = p_hora, retorno_feito = false where id = p.id;
+  else
+    perform public.comercial_fechar_retorno(p, case when p_data is null then 'Retorno desmarcado.' else 'Remarcado.' end, false);
+    perform public.comercial_marcar_retorno(p, p_data, p_hora, coalesce(p.canal_envio, 'whatsapp'));
+  end if;
+  perform public.comercial_evento(p.id, 'retorno',
+    case when p_data is null then 'Retorno desmarcado.'
+         else 'Retorno marcado para ' || to_char(p_data, 'DD/MM/YYYY') || coalesce(' às ' || to_char(p_hora, 'HH24:MI'), '') || '.' end);
+  perform set_config('portal.comercial', '', true);
+  return jsonb_build_object('ok', true);
+end;
+$$;
+
+create or replace function public.comercial_proposta_nota(p_id uuid, p_texto text)
+returns void
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  p public.comercial_propostas;
+begin
+  p := public.comercial_proposta_para_acao(p_id);
+  if length(btrim(coalesce(p_texto, ''))) = 0 then
+    raise exception 'Escreva a anotação.' using errcode = '22023';
+  end if;
+  perform public.comercial_evento(p.id, 'nota', btrim(p_texto));
+end;
+$$;
+
+create or replace function public.comercial_proposta_aceitar(p_id uuid, p_observacao text default null, p_ganhar_lead boolean default true)
+returns jsonb
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  p public.comercial_propostas;
+  v_etapa text;
+  u record;
+begin
+  p := public.comercial_proposta_para_acao(p_id);
+  if p.status not in ('rascunho', 'enviada', 'em_negociacao') then
+    raise exception 'Esta proposta já foi encerrada.' using errcode = '22023';
+  end if;
+  if p.mensal = 0 and p.pontual = 0 then
+    raise exception 'A proposta está sem valor. Inclua ao menos um serviço.' using errcode = '22023';
+  end if;
+  perform set_config('portal.comercial', '1', true);
+  perform public.comercial_fechar_retorno(p, 'Proposta aceita.');
+  update public.comercial_propostas set status = 'aceita', respondida_em = now(), motivo_recusa = null
+   where id = p.id returning * into p;
+  perform public.comercial_evento(p.id, 'aceita',
+    concat_ws(' ', 'Proposta aceita — ' || public.comercial_valores_texto(p.mensal, p.pontual) || '.', nullif(btrim(coalesce(p_observacao, '')), '')),
+    jsonb_build_object('mensal', p.mensal, 'pontual', p.pontual, 'itens', p.itens));
+  if p.lead_id is not null then
+    insert into public.prospeccao_atividades (lead_id, tipo, descricao, data, concluida, responsavel_id, valor, resultado)
+    values (p.lead_id, 'proposta', 'Proposta ' || p.codigo || ' aceita — ' || public.comercial_valores_de(p) || '.',
+            public.hoje_brasil(), true, p.responsavel_id, case when not p.restrita then coalesce(nullif(p.mensal, 0), nullif(p.pontual, 0)) end,
+            nullif(btrim(coalesce(p_observacao, '')), ''));
+    v_etapa := public.comercial_mover_lead(p.lead_id, case when p_ganhar_lead then 'ganha' else '' end, case when not p.restrita then p.mensal end);
+  end if;
+  -- Administradores e responsável ficam sabendo (quem aceitou não recebe).
+  for u in
+    select x.id from public.profiles x
+     where x.ativo and (x.role = 'admin' or (x.id = p.responsavel_id and not p.restrita))
+  loop
+    perform public.notificar(u.id, 'sistema', 'proposta_aceita', 'Proposta aceita: ' || p.cliente_nome,
+      p.codigo || ' — ' || public.comercial_valores_texto(p.mensal, p.pontual) || '. Falta implantar.',
+      '/comercial/propostas/' || p.id::text, 'alta', (select auth.uid()), 'comercial_propostas', p.id::text, null,
+      'comercial:aceita:' || p.id::text, '{}'::jsonb, true);
+  end loop;
+  perform set_config('portal.comercial', '', true);
+  return jsonb_build_object('ok', true, 'etapa', v_etapa);
+end;
+$$;
+
+create or replace function public.comercial_proposta_recusar(p_id uuid, p_motivo text, p_observacao text default null, p_perder_lead boolean default false)
+returns jsonb
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  p public.comercial_propostas;
+  v_motivo text := nullif(btrim(coalesce(p_motivo, '')), '');
+  v_etapa text;
+begin
+  p := public.comercial_proposta_para_acao(p_id);
+  if p.status not in ('rascunho', 'enviada', 'em_negociacao') then
+    raise exception 'Esta proposta já foi encerrada.' using errcode = '22023';
+  end if;
+  if v_motivo is null then
+    raise exception 'Informe o motivo da recusa.' using errcode = '22023';
+  end if;
+  perform set_config('portal.comercial', '1', true);
+  perform public.comercial_fechar_retorno(p, 'Proposta recusada: ' || v_motivo);
+  update public.comercial_propostas set status = 'recusada', respondida_em = now(), motivo_recusa = left(v_motivo, 200)
+   where id = p.id returning * into p;
+  perform public.comercial_evento(p.id, 'recusada',
+    concat_ws(' ', 'Motivo: ' || v_motivo || '.', nullif(btrim(coalesce(p_observacao, '')), '')), jsonb_build_object('motivo', v_motivo));
+  if p.lead_id is not null then
+    insert into public.prospeccao_atividades (lead_id, tipo, descricao, data, concluida, responsavel_id, valor, resultado)
+    values (p.lead_id, 'proposta', 'Proposta ' || p.codigo || ' recusada — ' || v_motivo || '.', public.hoje_brasil(), true, p.responsavel_id,
+            case when not p.restrita then coalesce(nullif(p.mensal, 0), nullif(p.pontual, 0)) end, nullif(btrim(coalesce(p_observacao, '')), ''));
+    if p_perder_lead then
+      v_etapa := public.comercial_mover_lead(p.lead_id, 'perdida', null, v_motivo);
+    end if;
+  end if;
+  perform set_config('portal.comercial', '', true);
+  return jsonb_build_object('ok', true, 'etapa', v_etapa);
+end;
+$$;
+
+/** Cancelar (sem resposta do cliente) ou reabrir uma proposta encerrada. */
+create or replace function public.comercial_proposta_situacao(p_id uuid, p_acao text, p_observacao text default null)
+returns jsonb
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  p public.comercial_propostas;
+  v_obs text := nullif(btrim(coalesce(p_observacao, '')), '');
+  v_etapa text;
+begin
+  p := public.comercial_proposta_para_acao(p_id);
+  perform set_config('portal.comercial', '1', true);
+  if p_acao = 'cancelar' then
+    if p.status not in ('rascunho', 'enviada', 'em_negociacao') then
+      raise exception 'Esta proposta já foi encerrada.' using errcode = '22023';
+    end if;
+    perform public.comercial_fechar_retorno(p, 'Proposta cancelada.', false);
+    update public.comercial_propostas set status = 'cancelada', respondida_em = null where id = p.id;
+    perform public.comercial_evento(p.id, 'cancelada', concat_ws(' ', 'Proposta cancelada.', v_obs));
+  elsif p_acao = 'reabrir' then
+    if p.status not in ('aceita', 'recusada', 'cancelada') then
+      raise exception 'Esta proposta já está aberta.' using errcode = '22023';
+    end if;
+    if p.implantacao <> '{}'::jsonb then
+      raise exception 'Esta proposta já foi implantada. Crie uma nova proposta para o cliente.' using errcode = '22023';
+    end if;
+    update public.comercial_propostas
+       set status = case when versao > 0 then 'em_negociacao' else 'rascunho' end, respondida_em = null, motivo_recusa = null
+     where id = p.id;
+    perform public.comercial_evento(p.id, 'reaberta', concat_ws(' ', 'Proposta reaberta.', v_obs));
+    if p.status in ('aceita', 'recusada') then
+      v_etapa := public.comercial_mover_lead(p.lead_id, 'negociacao');
+    end if;
+  else
+    raise exception 'Ação desconhecida.' using errcode = '22023';
+  end if;
+  perform set_config('portal.comercial', '', true);
+  return jsonb_build_object('ok', true, 'etapa', v_etapa);
+end;
+$$;
+
+/** Chamada pela agenda (Calendário → Concluir) para propostas sem lead. */
+create or replace function public.comercial_concluir_retorno(p_id uuid, p_concluir boolean)
+returns void
+language plpgsql security definer set search_path = ''
+as $$
+begin
+  perform set_config('portal.comercial', '1', true);
+  update public.comercial_propostas set retorno_feito = p_concluir
+   where id = p_id and retorno_em is not null and retorno_feito is distinct from p_concluir;
+  if found then
+    perform public.comercial_evento(p_id, 'retorno', case when p_concluir then 'Retorno concluído pela agenda.' else 'Retorno reaberto pela agenda.' end);
+  end if;
+  perform set_config('portal.comercial', '', true);
+end;
+$$;
+revoke all on function public.comercial_concluir_retorno(uuid, boolean) from public, anon, authenticated;
+
+-- ---------------------------------------------------------------------
+-- 3. Implantação: a proposta aceita vira trabalho nos outros módulos
+-- ---------------------------------------------------------------------
+/**
+ * p_plano = {
+ *   empresa_id: uuid                     → vincula empresa que já existe
+ *   empresa: { razao_social, … }         → cadastra na Planilha Legalização
+ *   contabil: { codigo, responsavel, categoria, inicio, atividade }  → inclui na matriz do Contábil
+ *   processos: [{ tipo_servico, orgao, prazo, responsavel_id, proxima_acao, observacoes }]
+ *   integracao: { …ficha }               → abre a Integração de clientes
+ *   tarefas: [{ titulo, descricao, vencimento, responsaveis[], prioridade, categoria }]
+ *   honorario: { valor, competencia, dia_vencimento }   (só administrador)
+ * }
+ * Pode ser chamada mais de uma vez: empresa, matriz e integração não se repetem.
+ */
+create or replace function public.comercial_implantar(p_id uuid, p_plano jsonb)
+returns jsonb
+language plpgsql set search_path = ''
+as $$
+declare
+  p public.comercial_propostas;
+  v_uid uuid := (select auth.uid());
+  v_quem text := (select nome from public.profiles where id = (select auth.uid()));
+  v_feito jsonb;
+  v_processos jsonb;
+  v_tarefas jsonb;
+  v_empresa uuid;
+  v_nome text;
+  v_cnpj text;
+  e jsonb := p_plano -> 'empresa';
+  h jsonb := p_plano -> 'honorario';
+  c jsonb := p_plano -> 'contabil';
+  i jsonb;
+  v_id uuid;
+  v_txt text;
+  v_valor numeric;
+  v_comp date;
+  v_rotulo text;
+begin
+  if not (public.tem_permissao('tela.comercial') and public.tem_permissao('dados.comercial.editar')) then
+    raise exception 'Você não tem permissão para implantar propostas.' using errcode = '42501';
+  end if;
+  select * into p from public.comercial_propostas where id = p_id and excluida_em is null for update;
+  if not found then
+    raise exception 'Proposta não encontrada.' using errcode = '22023';
+  end if;
+  if p.status <> 'aceita' then
+    raise exception 'Só uma proposta aceita pode ser implantada.' using errcode = '22023';
+  end if;
+
+  v_feito := p.implantacao;
+  v_processos := coalesce(v_feito -> 'processos', '[]'::jsonb);
+  v_tarefas := coalesce(v_feito -> 'tarefas', '[]'::jsonb);
+  v_nome := p.cliente_nome;
+  v_cnpj := p.cliente_cnpj;
+
+  -- 1) Empresa: vincula a existente ou cadastra na Planilha Legalização.
+  v_empresa := coalesce(nullif(p_plano ->> 'empresa_id', '')::uuid, p.empresa_id);
+  if v_empresa is null and jsonb_typeof(e) = 'object' then
+    if not public.tem_permissao('dados.legalizacao.criar') then
+      raise exception 'Você não tem permissão para cadastrar empresas na Planilha Legalização.' using errcode = '42501';
+    end if;
+    if length(btrim(coalesce(e ->> 'razao_social', ''))) = 0 then
+      raise exception 'Informe a razão social da empresa.' using errcode = '22023';
+    end if;
+    insert into public.legalizacao_empresas (razao_social, nome_fantasia, cnpj, chave_identificacao, codigo, cidade, data_inicio, socio,
+                                             seguimento, tributacao, tipo, responsavel_id, observacoes, origem)
+    values (btrim(e ->> 'razao_social'), nullif(btrim(coalesce(e ->> 'nome_fantasia', '')), ''), nullif(e ->> 'cnpj', ''), '',
+            nullif(btrim(coalesce(e ->> 'codigo', '')), ''), nullif(btrim(coalesce(e ->> 'cidade', '')), ''),
+            nullif(e ->> 'data_inicio', '')::date, nullif(btrim(coalesce(e ->> 'socio', '')), ''),
+            nullif(btrim(coalesce(e ->> 'seguimento', '')), ''), nullif(btrim(coalesce(e ->> 'tributacao', '')), ''),
+            nullif(btrim(coalesce(e ->> 'tipo', '')), ''), nullif(e ->> 'responsavel_id', '')::uuid,
+            concat_ws(' ', 'Cliente da proposta ' || p.codigo || '.', nullif(btrim(coalesce(e ->> 'observacoes', '')), '')), 'manual')
+    returning id, razao_social, cnpj into v_empresa, v_nome, v_cnpj;
+    v_feito := v_feito || jsonb_build_object('empresa_id', v_empresa, 'empresa_nome', v_nome, 'empresa_nova', true);
+  elsif v_empresa is not null then
+    -- Processos e tarefas levam o nome do cadastro, não o que foi escrito na proposta.
+    select razao_social, cnpj into v_nome, v_cnpj from public.legalizacao_empresas where id = v_empresa;
+    v_nome := coalesce(v_nome, p.cliente_nome);
+    v_cnpj := coalesce(v_cnpj, p.cliente_cnpj);
+    if v_feito ->> 'empresa_id' is distinct from v_empresa::text then
+      v_feito := v_feito || jsonb_build_object('empresa_id', v_empresa, 'empresa_nome', v_nome, 'empresa_nova', false);
+    end if;
+  end if;
+
+  -- Matriz do Contábil: a própria função de lá confere a permissão e puxa o cadastro.
+  if jsonb_typeof(c) = 'object' then
+    if v_empresa is null then
+      raise exception 'Cadastre ou vincule a empresa antes de incluir na Planilha Contábil.' using errcode = '22023';
+    end if;
+    begin
+      perform public.contabil_incluir_empresa(
+        jsonb_build_object('codigo', c ->> 'codigo', 'responsavel', c ->> 'responsavel', 'categoria', coalesce(nullif(c ->> 'categoria', ''), 'ativa'),
+          'dados', jsonb_strip_nulls(jsonb_build_object('prioridade', 'P4', 'inicio', nullif(c ->> 'inicio', ''), 'atividade', nullif(btrim(coalesce(c ->> 'atividade', '')), '')))),
+        v_empresa);
+    exception when unique_violation then
+      null; -- A empresa já estava na matriz.
+    end;
+    v_feito := v_feito || jsonb_build_object('contabil', true);
+  end if;
+
+  -- 2) Processos no Controle Legalização.
+  if jsonb_typeof(p_plano -> 'processos') = 'array' then
+    for i in select * from jsonb_array_elements(p_plano -> 'processos') loop
+      if not public.tem_permissao('dados.processos.criar') then
+        raise exception 'Você não tem permissão para abrir processos no Controle Legalização.' using errcode = '42501';
+      end if;
+      insert into public.legalizacao_processos (empresa_id, empresa, cnpj, tipo_servico, orgao, prazo, responsavel_id, responsavel, proxima_acao, observacoes)
+      values (v_empresa, v_nome, v_cnpj, nullif(btrim(coalesce(i ->> 'tipo_servico', '')), ''), nullif(btrim(coalesce(i ->> 'orgao', '')), ''),
+              nullif(i ->> 'prazo', '')::date, nullif(i ->> 'responsavel_id', '')::uuid,
+              (select nome from public.profiles where id = nullif(i ->> 'responsavel_id', '')::uuid),
+              nullif(btrim(coalesce(i ->> 'proxima_acao', '')), ''),
+              concat_ws(' ', 'Proposta ' || p.codigo || '.', nullif(btrim(coalesce(i ->> 'observacoes', '')), '')))
+      returning id into v_id;
+      v_processos := v_processos || jsonb_build_object('id', v_id, 'titulo', concat_ws(' · ', i ->> 'tipo_servico', i ->> 'orgao'));
+    end loop;
+  end if;
+
+  -- 3) Integração de clientes (uma por proposta).
+  if jsonb_typeof(p_plano -> 'integracao') = 'object' and not (v_feito ? 'integracao_id') then
+    if not public.tem_permissao('tela.integracao') then
+      raise exception 'Você não tem permissão para iniciar a Integração de clientes.' using errcode = '42501';
+    end if;
+    insert into public.integracoes (ficha, empresa_id, criado_por_nome)
+    values (p_plano -> 'integracao', v_empresa, v_quem) returning id into v_txt;
+    v_feito := v_feito || jsonb_build_object('integracao_id', v_txt);
+  end if;
+
+  -- 4) Tarefas para a equipe.
+  if jsonb_typeof(p_plano -> 'tarefas') = 'array' then
+    for i in select * from jsonb_array_elements(p_plano -> 'tarefas') loop
+      if not public.tem_permissao('tela.tarefas') then
+        raise exception 'Você não tem permissão para criar tarefas.' using errcode = '42501';
+      end if;
+      insert into public.tarefas (titulo, descricao, prioridade, categoria, vencimento, responsaveis, empresa_id, empresa)
+      values (left(btrim(i ->> 'titulo'), 160), concat_ws(E'\n', nullif(btrim(coalesce(i ->> 'descricao', '')), ''), 'Proposta ' || p.codigo || ' (Comercial).'),
+              coalesce(nullif(i ->> 'prioridade', ''), 'normal'), nullif(i ->> 'categoria', ''), nullif(i ->> 'vencimento', '')::date,
+              case when jsonb_typeof(i -> 'responsaveis') = 'array' then array(select x::uuid from jsonb_array_elements_text(i -> 'responsaveis') x) else '{}'::uuid[] end,
+              v_empresa, v_nome)
+      returning id into v_id;
+      v_tarefas := v_tarefas || jsonb_build_object('id', v_id, 'titulo', left(btrim(i ->> 'titulo'), 160));
+    end loop;
+  end if;
+
+  -- 5) Honorário na Planilha ADM: só o administrador, e só quando pedido.
+  if jsonb_typeof(h) = 'object' then
+    if not public.is_admin() then
+      raise exception 'Só o administrador grava honorários na Planilha ADM.' using errcode = '42501';
+    end if;
+    if v_empresa is null then
+      raise exception 'Cadastre ou vincule a empresa antes de gravar o honorário.' using errcode = '22023';
+    end if;
+    v_valor := (h ->> 'valor')::numeric;
+    v_comp := date_trunc('month', coalesce(nullif(h ->> 'competencia', '')::date, public.hoje_brasil()))::date;
+    v_rotulo := (array['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'])[extract(month from v_comp)::integer]
+                || '/' || to_char(v_comp, 'YY');
+    if v_valor is null or v_valor < 0 then
+      raise exception 'Informe o valor do honorário.' using errcode = '22023';
+    end if;
+    insert into public.legalizacao_dados_administrativos as d
+      (empresa_id, valor_honorario, competencia_honorario, competencia_label, dia_vencimento, honorarios_historico)
+    values (v_empresa, v_valor, v_comp, v_rotulo, nullif(h ->> 'dia_vencimento', '')::smallint,
+            jsonb_build_array(jsonb_build_object('competencia', v_comp, 'label', v_rotulo, 'valor', v_valor)))
+    on conflict (empresa_id) do update
+      set valor_honorario = excluded.valor_honorario,
+          competencia_honorario = excluded.competencia_honorario,
+          competencia_label = excluded.competencia_label,
+          dia_vencimento = coalesce(excluded.dia_vencimento, d.dia_vencimento),
+          honorarios_historico = d.honorarios_historico || excluded.honorarios_historico;
+    -- O valor não é copiado para cá: quem tem o Comercial não vê a Planilha ADM.
+    v_feito := v_feito || jsonb_build_object('honorario', true, 'honorario_competencia', v_rotulo);
+  end if;
+
+  v_feito := v_feito || jsonb_build_object('em', now(), 'por', v_uid, 'por_nome', v_quem, 'processos', v_processos, 'tarefas', v_tarefas);
+  perform set_config('portal.comercial', '1', true);
+  update public.comercial_propostas set implantacao = v_feito, empresa_id = coalesce(v_empresa, empresa_id) where id = p.id;
+  if v_empresa is not null then
+    -- Os outros documentos do mesmo lead passam a aparecer também na empresa.
+    if p.lead_id is not null then
+      update public.prospeccao_leads set empresa_id = v_empresa where id = p.lead_id and empresa_id is null;
+      update public.comercial_propostas set empresa_id = v_empresa where lead_id = p.lead_id and empresa_id is null and excluida_em is null;
+      update public.comercial_diagnosticos set empresa_id = v_empresa where lead_id = p.lead_id and empresa_id is null and excluida_em is null;
+      update public.comercial_simulacoes set empresa_id = v_empresa where lead_id = p.lead_id and empresa_id is null and excluida_em is null;
+      update public.comercial_planejamentos set empresa_id = v_empresa where lead_id = p.lead_id and empresa_id is null and excluida_em is null;
+    end if;
+  end if;
+  perform set_config('portal.comercial', '', true);
+  return v_feito;
+end;
+$$;
+
+-- ---------------------------------------------------------------------
+-- 4. Leituras
+-- ---------------------------------------------------------------------
+/** O que já existe no Comercial para um lead e/ou uma empresa (a RLS filtra). */
+create or replace function public.comercial_vinculos(p_lead uuid default null, p_empresa uuid default null)
+returns jsonb
+language sql stable set search_path = ''
+as $$
+  select jsonb_build_object(
+    'propostas', coalesce((select jsonb_agg(jsonb_build_object('id', p.id, 'codigo', p.codigo, 'titulo', p.cliente_nome, 'status', p.status,
+        'mensal', p.mensal, 'pontual', p.pontual, 'validade', p.validade, 'motivo', p.motivo, 'regime', p.regime,
+        'implantada', p.implantacao <> '{}'::jsonb, 'data', p.updated_at) order by p.created_at desc)
+      from public.comercial_propostas p
+      where p.excluida_em is null and ((p_lead is not null and p.lead_id = p_lead) or (p_empresa is not null and p.empresa_id = p_empresa))), '[]'::jsonb),
+    'diagnosticos', coalesce((select jsonb_agg(jsonb_build_object('id', d.id, 'titulo', d.cliente_nome, 'status', d.status, 'percentual', d.percentual,
+        'nivel', d.nivel, 'pontos', d.pontos, 'maximo', d.maximo, 'data', d.data) order by d.data desc, d.created_at desc)
+      from public.comercial_diagnosticos d
+      where d.excluida_em is null and ((p_lead is not null and d.lead_id = p_lead) or (p_empresa is not null and d.empresa_id = p_empresa))), '[]'::jsonb),
+    'simulacoes', coalesce((select jsonb_agg(jsonb_build_object('id', s.id, 'titulo', s.titulo, 'ano', s.ano, 'melhor', s.resultado -> 'melhor',
+        'data', s.updated_at) order by s.updated_at desc)
+      from public.comercial_simulacoes s
+      where s.excluida_em is null and ((p_lead is not null and s.lead_id = p_lead) or (p_empresa is not null and s.empresa_id = p_empresa))), '[]'::jsonb),
+    'planejamentos', coalesce((select jsonb_agg(jsonb_build_object('id', l.id, 'titulo', l.titulo, 'ano', l.ano, 'melhor', l.resultado -> 'melhor',
+        'data', l.updated_at) order by l.updated_at desc)
+      from public.comercial_planejamentos l
+      where l.excluida_em is null and ((p_lead is not null and l.lead_id = p_lead) or (p_empresa is not null and l.empresa_id = p_empresa))), '[]'::jsonb));
+$$;
+
+/** Números do painel, sempre sobre os registros reais (a RLS esconde as restritas). */
+create or replace function public.comercial_indicadores(p_inicio date, p_fim date)
+returns jsonb
+language sql stable set search_path = ''
+as $$
+  with props as (
+    select p.*,
+           (p.enviada_em at time zone 'America/Sao_Paulo')::date as dia_envio,
+           (p.respondida_em at time zone 'America/Sao_Paulo')::date as dia_resposta,
+           (p.created_at at time zone 'America/Sao_Paulo')::date as dia_criacao,
+           p.status in ('enviada', 'em_negociacao') as esperando,
+           p.status in ('enviada', 'em_negociacao') and p.validade < public.hoje_brasil() as vencida
+    from public.comercial_propostas p
+    where p.excluida_em is null and public.tem_permissao('tela.comercial')
+  ),
+  -- Reajuste de quem já é cliente não é venda nova: fica fora de aceites, conversão e honorário novo.
+  novas as (select * from props where motivo <> 'reajuste'),
+  resp as (select * from novas where dia_resposta between p_inicio and p_fim and status in ('aceita', 'recusada')),
+  diag as (select * from public.comercial_diagnosticos d where d.excluida_em is null and public.tem_permissao('tela.comercial'))
+  select jsonb_build_object(
+    'total', (select count(*) from props),
+    'periodo', (select jsonb_build_object(
+        'criadas', (select count(*) from props where dia_criacao between p_inicio and p_fim),
+        'enviadas', (select count(*) from novas where dia_envio between p_inicio and p_fim),
+        'aceitas', count(*) filter (where status = 'aceita'),
+        'recusadas', count(*) filter (where status = 'recusada'),
+        'mensal', coalesce(sum(mensal) filter (where status = 'aceita'), 0),
+        'reajustes', (select count(*) from props where status = 'aceita' and motivo = 'reajuste' and dia_resposta between p_inicio and p_fim),
+        -- taxas de terceiros ficam de fora: não são receita da casa
+        'pontual', coalesce(sum(pontual - pontual_repasse) filter (where status = 'aceita'), 0),
+        'ticket', avg(mensal) filter (where status = 'aceita' and mensal > 0),
+        'dias_resposta', avg(dia_resposta - dia_envio) filter (where dia_envio is not null),
+        'taxa', case when count(*) > 0 then round(count(*) filter (where status = 'aceita') * 100.0 / count(*), 1) end) from resp),
+    'abertas', (select jsonb_build_object(
+        'rascunhos', count(*) filter (where status = 'rascunho'),
+        'esperando', count(*) filter (where esperando),
+        'mensal', coalesce(sum(mensal) filter (where esperando), 0),
+        'pontual', coalesce(sum(pontual - pontual_repasse) filter (where esperando), 0),
+        'vencidas', count(*) filter (where vencida),
+        'vencendo', count(*) filter (where esperando and validade between public.hoje_brasil() and public.hoje_brasil() + 7),
+        'sem_retorno', count(*) filter (where esperando and (retorno_em is null or retorno_feito)),
+        'retorno_atrasado', count(*) filter (where esperando and not retorno_feito and retorno_em < public.hoje_brasil()),
+        'retorno_hoje', count(*) filter (where esperando and not retorno_feito and retorno_em = public.hoje_brasil()),
+        'abaixo_praticado', count(*) filter (where esperando and mensal < mensal_referencia),
+        'a_implantar', count(*) filter (where status = 'aceita' and implantacao = '{}'::jsonb)) from props),
+    'desconto', (select jsonb_build_object('tabela', coalesce(sum(mensal_tabela), 0), 'mensal', coalesce(sum(mensal), 0))
+                 from props where dia_envio between p_inicio and p_fim and mensal_tabela > 0),
+    'por_regime', (select coalesce(jsonb_agg(jsonb_build_object('chave', regime, 'total', n, 'aceitas', a, 'mensal', m) order by n desc), '[]'::jsonb)
+                   from (select regime, count(*) n, count(*) filter (where status = 'aceita') a, coalesce(sum(mensal) filter (where status = 'aceita' and motivo <> 'reajuste'), 0) m
+                         from props where dia_criacao between p_inicio and p_fim group by regime) x),
+    'por_motivo', (select coalesce(jsonb_agg(jsonb_build_object('chave', motivo, 'total', n, 'aceitas', a) order by n desc), '[]'::jsonb)
+                   from (select motivo, count(*) n, count(*) filter (where status = 'aceita') a from props where dia_criacao between p_inicio and p_fim group by motivo) x),
+    'por_segmento', (select coalesce(jsonb_agg(jsonb_build_object('chave', segmento, 'total', n, 'aceitas', a, 'mensal', m) order by n desc), '[]'::jsonb)
+                     from (select coalesce(segmento, 'Não informado') segmento, count(*) n, count(*) filter (where status = 'aceita') a,
+                                  coalesce(sum(mensal) filter (where status = 'aceita' and motivo <> 'reajuste'), 0) m
+                           from props where dia_criacao between p_inicio and p_fim group by 1 order by n desc limit 8) x),
+    'por_responsavel', (select coalesce(jsonb_agg(jsonb_build_object('id', x.responsavel_id, 'nome', coalesce(f.nome, 'Sem responsável'), 'abertas', x.abertas,
+                               'enviadas', x.enviadas, 'aceitas', x.aceitas, 'recusadas', x.recusadas, 'mensal', x.mensal) order by x.mensal desc, x.enviadas desc), '[]'::jsonb)
+                        from (select responsavel_id, count(*) filter (where esperando) abertas,
+                                     count(*) filter (where motivo <> 'reajuste' and dia_envio between p_inicio and p_fim) enviadas,
+                                     count(*) filter (where status = 'aceita' and motivo <> 'reajuste' and dia_resposta between p_inicio and p_fim) aceitas,
+                                     count(*) filter (where status = 'recusada' and motivo <> 'reajuste' and dia_resposta between p_inicio and p_fim) recusadas,
+                                     coalesce(sum(mensal) filter (where status = 'aceita' and motivo <> 'reajuste' and dia_resposta between p_inicio and p_fim), 0) mensal
+                              from props group by responsavel_id) x left join public.profiles f on f.id = x.responsavel_id),
+    'motivos_recusa', (select coalesce(jsonb_agg(jsonb_build_object('rotulo', motivo, 'total', n) order by n desc), '[]'::jsonb)
+                       from (select coalesce(motivo_recusa, 'Não informado') motivo, count(*) n from resp where status = 'recusada' group by 1) x),
+    'por_mes', (select coalesce(jsonb_agg(jsonb_build_object('mes', to_char(m, 'YYYY-MM'),
+                  'enviadas', (select count(*) from novas where date_trunc('month', dia_envio::timestamp) = m),
+                  'aceitas', (select count(*) from novas where status = 'aceita' and date_trunc('month', dia_resposta::timestamp) = m),
+                  'recusadas', (select count(*) from novas where status = 'recusada' and date_trunc('month', dia_resposta::timestamp) = m),
+                  'mensal', (select coalesce(sum(mensal), 0) from novas where status = 'aceita' and date_trunc('month', dia_resposta::timestamp) = m),
+                  'pontual', (select coalesce(sum(pontual - pontual_repasse), 0) from props where status = 'aceita' and date_trunc('month', dia_resposta::timestamp) = m),
+                  'meta', (select honorarios from public.comercial_metas t where t.mes = to_char(m, 'YYYY-MM')),
+                  'meta_clientes', (select clientes from public.comercial_metas t where t.mes = to_char(m, 'YYYY-MM'))) order by m), '[]'::jsonb)
+                from generate_series(date_trunc('month', public.hoje_brasil()::timestamp) - interval '5 months', date_trunc('month', public.hoje_brasil()::timestamp), interval '1 month') m),
+    'agenda', (select coalesce(jsonb_agg(x order by x ->> 'data', x ->> 'hora'), '[]'::jsonb) from (
+        select jsonb_build_object('id', id, 'codigo', codigo, 'cliente', cliente_nome, 'data', retorno_em, 'hora', retorno_hora, 'mensal', mensal,
+                                  'pontual', pontual, 'contato', contato, 'responsavel_id', responsavel_id) x
+        from props where esperando and not retorno_feito and retorno_em is not null order by retorno_em, retorno_hora nulls last limit 12) s),
+    'vencendo', (select coalesce(jsonb_agg(x order by x ->> 'validade'), '[]'::jsonb) from (
+        select jsonb_build_object('id', id, 'codigo', codigo, 'cliente', cliente_nome, 'validade', validade, 'mensal', mensal, 'pontual', pontual) x
+        from props where esperando and validade <= public.hoje_brasil() + 7 order by validade limit 8) s),
+    'implantar', (select coalesce(jsonb_agg(x), '[]'::jsonb) from (
+        select jsonb_build_object('id', id, 'codigo', codigo, 'cliente', cliente_nome, 'mensal', mensal, 'pontual', pontual, 'aceita_em', dia_resposta) x
+        from props where status = 'aceita' and implantacao = '{}'::jsonb order by respondida_em limit 8) s),
+    'diagnosticos', (select jsonb_build_object('total', count(*), 'periodo', count(*) filter (where data between p_inicio and p_fim),
+        'em_andamento', count(*) filter (where status = 'em_andamento'),
+        'media', round(avg(percentual) filter (where status = 'concluido'), 1)) from diag),
+    'simulacoes', (select count(*) from public.comercial_simulacoes s where s.excluida_em is null),
+    'planejamentos', (select count(*) from public.comercial_planejamentos l where l.excluida_em is null),
+    -- Sem acesso à Prospecção, a RLS devolve zero linhas e a lista vem vazia.
+    'leads_sem_proposta', (select jsonb_build_object('total', count(*), 'lista', coalesce(jsonb_agg(jsonb_build_object('id', id, 'empresa', empresa,
+        'contato', contato, 'etapa', etapa, 'segmento', segmento) order by data_entrada desc) filter (where n <= 6), '[]'::jsonb))
+      from (select l.id, l.empresa, l.contato, l.segmento, l.data_entrada, e.nome etapa, row_number() over (order by l.data_entrada desc) n
+            from public.prospeccao_leads l join public.prospeccao_etapas e on e.id = l.etapa_id
+            where e.tipo = 'aberta' and not exists (select 1 from props p where p.lead_id = l.id)) q)
+  );
+$$;
+
+/**
+ * Faturamento mensal lançado no Contábil para uma empresa da Legalização.
+ * Só responde a quem também enxerga essa coluna no Contábil.
+ */
+create or replace function public.comercial_faturamento(p_empresa uuid, p_ano integer)
+returns jsonb
+language plpgsql stable security definer set search_path = ''
+as $$
+declare
+  v_acesso jsonb;
+  v_aba public.contabil_abas;
+  v_id uuid;
+  v_meses jsonb;
+  v_rbt numeric;
+  v_qtd integer;
+  v_ultimo text;
+begin
+  if not (public.tem_permissao('tela.comercial') and public.tem_permissao('tela.contabil')) then
+    return jsonb_build_object('permitido', false);
+  end if;
+  v_acesso := public.contabil_acesso_efetivo();
+  select * into v_aba from public.contabil_abas where id = 'faturamento';
+  if not found or not public.contabil_aba_visivel(v_aba, v_acesso)
+     or not exists (select 1 from public.contabil_colunas_visiveis('faturamento', v_acesso) c where c.chave = 'faturamento') then
+    return jsonb_build_object('permitido', false);
+  end if;
+  v_id := public.contabil_id_da_legalizacao(p_empresa);
+  if v_id is null then
+    return jsonb_build_object('permitido', true, 'encontrada', false);
+  end if;
+  select jsonb_agg(x.valor order by x.m) into v_meses
+  from (select m, (select case when jsonb_typeof(public.contabil_v(v.dados -> 'faturamento')) = 'number' then public.contabil_v(v.dados -> 'faturamento') end
+                   from public.contabil_valores v
+                   where v.aba_id = 'faturamento' and v.contabil_empresa_id = v_id and v.periodo = p_ano::text || '-' || lpad(m::text, 2, '0')) as valor
+        from generate_series(1, 12) m) x;
+  -- Doze meses até o último mês lançado.
+  select max(v.periodo) into v_ultimo from public.contabil_valores v
+   where v.aba_id = 'faturamento' and v.contabil_empresa_id = v_id and jsonb_typeof(public.contabil_v(v.dados -> 'faturamento')) = 'number';
+  if v_ultimo is not null then
+    select sum(public.contabil_v(v.dados -> 'faturamento')::numeric), count(*) into v_rbt, v_qtd
+    from public.contabil_valores v
+    where v.aba_id = 'faturamento' and v.contabil_empresa_id = v_id
+      and jsonb_typeof(public.contabil_v(v.dados -> 'faturamento')) = 'number'
+      and v.periodo <= v_ultimo and v.periodo > to_char((v_ultimo || '-01')::date - interval '12 months', 'YYYY-MM');
+  end if;
+  return jsonb_build_object('permitido', true, 'encontrada', true, 'ano', p_ano, 'meses', v_meses,
+    'acumulado12', v_rbt, 'meses_com_valor', coalesce(v_qtd, 0), 'ultimo', v_ultimo);
+end;
+$$;
+
+/**
+ * Carteira de clientes × tabela de honorários. Lê a Planilha ADM, então é
+ * exclusiva do administrador geral (a tela também só abre para ele).
+ */
+create or replace function public.comercial_carteira()
+returns jsonb
+language plpgsql stable security definer set search_path = ''
+as $$
+begin
+  if not public.is_admin() then
+    raise exception 'Acesso restrito ao administrador.' using errcode = '42501';
+  end if;
+  return (
+    with fat as (
+      select ce.empresa_id, sum(public.contabil_v(v.dados -> 'faturamento')::numeric) as total, count(*) as meses, max(v.periodo) as ultimo
+      from public.contabil_valores v
+      join public.contabil_empresas ce on ce.id = v.contabil_empresa_id and ce.empresa_id is not null
+      where v.aba_id = 'faturamento' and jsonb_typeof(public.contabil_v(v.dados -> 'faturamento')) = 'number'
+        and v.periodo > to_char(public.hoje_brasil() - interval '12 months', 'YYYY-MM')
+      group by ce.empresa_id
+    )
+    select coalesce(jsonb_agg(jsonb_build_object(
+      'id', e.id, 'codigo', e.codigo, 'razao_social', e.razao_social, 'cnpj', e.cnpj, 'cidade', e.cidade, 'socio', e.socio, 'tipo', e.tipo,
+      'tributacao', e.tributacao, 'desde', e.data_inicio,
+      'honorario', d.valor_honorario, 'competencia', d.competencia_honorario, 'competencia_label', d.competencia_label,
+      'faturamento', f.total, 'faturamento_meses', coalesce(f.meses, 0), 'faturamento_ultimo', f.ultimo,
+      'proposta_id', x.id, 'proposta_codigo', x.codigo, 'proposta_status', x.status) order by e.razao_social), '[]'::jsonb)
+    from public.legalizacao_empresas e
+    left join public.legalizacao_dados_administrativos d on d.empresa_id = e.id
+    left join fat f on f.empresa_id = e.id
+    left join lateral (select p.id, p.codigo, p.status from public.comercial_propostas p
+                       where p.empresa_id = e.id and p.excluida_em is null and p.status in ('rascunho', 'enviada', 'em_negociacao')
+                       order by p.updated_at desc limit 1) x on true
+    where e.situacao = 'ativa');
+end;
+$$;
+
+do $$
+declare f text;
+begin
+  foreach f in array array[
+    'comercial_proposta_enviar(uuid, text, date, time, boolean)', 'comercial_proposta_contato(uuid, text, text, date, time, boolean)',
+    'comercial_proposta_retorno(uuid, date, time)', 'comercial_proposta_nota(uuid, text)', 'comercial_proposta_aceitar(uuid, text, boolean)',
+    'comercial_proposta_recusar(uuid, text, text, boolean)', 'comercial_proposta_situacao(uuid, text, text)', 'comercial_implantar(uuid, jsonb)',
+    'comercial_vinculos(uuid, uuid)', 'comercial_indicadores(date, date)', 'comercial_faturamento(uuid, integer)', 'comercial_carteira()'] loop
+    execute 'revoke all on function public.' || f || ' from public, anon';
+    execute 'grant execute on function public.' || f || ' to authenticated';
+  end loop;
+end $$;
+
+-- ---------------------------------------------------------------------
+-- 5. Agenda: o retorno da proposta pode ser concluído pelo Calendário
+--    (o restante das duas funções é idêntico ao que já existia)
+-- ---------------------------------------------------------------------
+create or replace function public.agenda_rotulo_modulo(p_modulo text)
+returns text
+language sql immutable set search_path = ''
+as $$
+  select case p_modulo
+    when 'calendario'  then 'Compromisso'
+    when 'tarefas'     then 'Tarefa'
+    when 'processos'   then 'Processo de legalização'
+    when 'atribuicoes' then 'Atribuição'
+    when 'integracao'  then 'Integração de cliente'
+    when 'documentos'  then 'Validade de documento'
+    when 'prospeccao'  then 'Prospecção'
+    when 'contabil'    then 'Obrigação contábil'
+    when 'comercial'   then 'Comercial'
+    else initcap(p_modulo)
+  end;
+$$;
+
+create or replace function public.agenda_concluir(p_evento text, p_concluir boolean default true)
+returns jsonb
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  v_uid uuid := (select auth.uid());
+  e public.calendario_eventos;
+begin
+  select * into e from public.calendario_eventos where id = p_evento;
+  if not found then
+    raise exception 'Evento não encontrado.' using errcode = '22023';
+  end if;
+  if not (public.is_active() and (e.responsavel_id = v_uid or v_uid = any (e.participantes) or e.created_by = v_uid
+          or (not e.privado and e.permissao is not null and public.tem_permissao(e.permissao)))) then
+    raise exception 'Você não tem acesso a este item.' using errcode = '42501';
+  end if;
+
+  if e.origem_tabela = 'tarefas' then
+    update public.tarefas
+       set status = case when p_concluir then 'concluido' else 'a_fazer' end
+     where id = e.origem_id::uuid
+       and (status = 'concluido') is distinct from p_concluir;
+  elsif e.origem_tabela = 'prospeccao_atividades' then
+    update public.prospeccao_atividades
+       set concluida = p_concluir, concluida_em = case when p_concluir then now() end
+     where id = e.origem_id::uuid;
+  elsif e.origem_tabela = 'atribuicoes' and p_concluir then
+    perform public.concluir_atribuicao(e.origem_id::uuid, null);
+  elsif e.origem_tabela = 'comercial_propostas' and e.origem_chave = 'retorno' then
+    perform public.comercial_concluir_retorno(e.origem_id::uuid, p_concluir);
+  else
+    raise exception 'Abra o item em "%" para alterar a situação.', public.agenda_rotulo_modulo(e.modulo)
+      using errcode = '22023';
+  end if;
+  return jsonb_build_object('ok', true, 'modulo', e.modulo);
+end;
+$$;
+revoke all on function public.agenda_concluir(text, boolean) from public, anon;
+grant execute on function public.agenda_concluir(text, boolean) to authenticated;
+
+-- ---------------------------------------------------------------------
+-- 6. Busca global (Ctrl+K): leads, propostas, diagnósticos e CNAEs
+--    (os grupos anteriores são os mesmos da 0042)
+-- ---------------------------------------------------------------------
+create or replace function public.busca_global(p_termo text)
+returns jsonb
+language plpgsql stable
+set search_path = ''
+as $$
+declare
+  v_termo text := btrim(coalesce(p_termo, ''));
+  v_digitos text := regexp_replace(coalesce(p_termo, ''), '\D', '', 'g');
+  v_resultado jsonb := '{}'::jsonb;
+begin
+  if length(v_termo) < 2 then
+    return v_resultado;
+  end if;
+
+  v_resultado := v_resultado || jsonb_build_object('empresas', coalesce((
+    select jsonb_agg(jsonb_build_object('id', e.id, 'titulo', e.razao_social,
+             'detalhe', concat_ws(' · ', e.cnpj, e.cidade, e.status)))
+    from (select * from public.legalizacao_empresas e
+          where e.razao_social ilike '%' || v_termo || '%'
+             or (length(v_digitos) >= 3 and coalesce(e.cnpj, '') like v_digitos || '%')
+             or coalesce(e.codigo, '') = v_termo
+          order by case when e.razao_social ilike v_termo || '%' then 0 else 1 end, e.razao_social
+          limit 6) e), '[]'::jsonb));
+
+  -- Contábil: a função própria aplica as regras de acesso da planilha.
+  v_resultado := v_resultado || jsonb_build_object('contabil', public.contabil_busca(v_termo));
+
+  v_resultado := v_resultado || jsonb_build_object('processos', coalesce((
+    select jsonb_agg(jsonb_build_object('id', p.id, 'titulo', p.empresa,
+             'detalhe', concat_ws(' · ', p.tipo_servico, p.status, p.protocolo)))
+    from (select * from public.legalizacao_processos p
+          where p.empresa ilike '%' || v_termo || '%'
+             or coalesce(p.protocolo, '') ilike '%' || v_termo || '%'
+             or (length(v_digitos) >= 3 and coalesce(p.cnpj, '') like v_digitos || '%')
+          order by p.updated_at desc limit 5) p), '[]'::jsonb));
+
+  v_resultado := v_resultado || jsonb_build_object('posts', coalesce((
+    select jsonb_agg(jsonb_build_object('id', f.id, 'titulo', left(f.texto, 120),
+             'detalhe', (select a.nome from public.profiles a where a.id = f.autor_id)))
+    from (select * from public.forum_posts f
+          where f.busca @@ websearch_to_tsquery('portuguese', v_termo) or f.texto ilike '%' || v_termo || '%'
+          order by f.created_at desc limit 5) f), '[]'::jsonb));
+
+  v_resultado := v_resultado || jsonb_build_object('pessoas', coalesce((
+    select jsonb_agg(jsonb_build_object('id', p.id, 'titulo', p.nome,
+             'detalhe', concat_ws(' · ', '@' || p.apelido, p.cargo)))
+    from (select * from public.profiles p
+          where p.ativo and (p.nome ilike '%' || v_termo || '%' or coalesce(p.apelido, '') ilike '%' || v_termo || '%')
+          order by p.nome limit 5) p), '[]'::jsonb));
+
+  v_resultado := v_resultado || jsonb_build_object('cidades', coalesce((
+    select jsonb_agg(jsonb_build_object('id', m.codigo_ibge, 'titulo', m.nome || ' / ' || m.uf,
+             'detalhe', case when m.capital then 'Capital' else 'Município' end, 'uf', m.uf))
+    from (select * from public.brasil_municipios m
+          where m.nome_busca like public.normalizar_nome_local(v_termo) || '%'
+          order by m.capital desc, length(m.nome), m.nome limit 5) m), '[]'::jsonb));
+
+  v_resultado := v_resultado || jsonb_build_object('agenda', coalesce((
+    select jsonb_agg(jsonb_build_object('id', c.id, 'titulo', c.titulo,
+             'detalhe', concat_ws(' · ', nullif(c.tipo, ''), to_char(c.data, 'DD/MM/YYYY'), c.departamento),
+             'data', c.data))
+    from (select * from public.calendario_eventos c
+          where c.titulo ilike '%' || v_termo || '%' or coalesce(c.empresa, '') ilike '%' || v_termo || '%'
+          order by c.data desc limit 5) c), '[]'::jsonb));
+
+  -- Legislação e ajuda: a RLS (função sem security definer) mostra só a quem tem a tela.
+  v_resultado := v_resultado || jsonb_build_object('legislacao', coalesce((
+    select jsonb_agg(jsonb_build_object('id', l.id, 'titulo', l.titulo,
+             'detalhe', concat_ws(' · ', nullif(l.numero, ''), l.orgao, case l.situacao when 'revogada' then 'revogada' when 'alterada' then 'alterada' end)))
+    from (select * from public.legislacao_normas l
+          where l.excluida_em is null
+            and l.texto_busca like '%' || public.texto_normalizado(v_termo) || '%'
+          order by case when public.texto_normalizado(l.titulo) like '%' || public.texto_normalizado(v_termo) || '%' then 0 else 1 end,
+                   l.fixada desc, l.updated_at desc
+          limit 5) l), '[]'::jsonb));
+
+  -- Comercial: Prospecção, propostas, diagnósticos e pacotes de CNAE (tudo pela RLS).
+  v_resultado := v_resultado || jsonb_build_object('leads', coalesce((
+    select jsonb_agg(jsonb_build_object('id', l.id, 'titulo', l.empresa,
+             'detalhe', concat_ws(' · ', (select e.nome from public.prospeccao_etapas e where e.id = l.etapa_id), l.contato, l.cidade)))
+    from (select * from public.prospeccao_leads l
+          where l.empresa ilike '%' || v_termo || '%' or coalesce(l.contato, '') ilike '%' || v_termo || '%'
+             or (length(v_digitos) >= 3 and coalesce(l.cnpj, '') like v_digitos || '%')
+          order by l.updated_at desc limit 5) l), '[]'::jsonb));
+
+  v_resultado := v_resultado || jsonb_build_object('propostas', coalesce((
+    select jsonb_agg(jsonb_build_object('id', p.id, 'titulo', p.codigo || ' — ' || p.cliente_nome,
+             'detalhe', concat_ws(' · ', case when p.status = 'em_negociacao' then 'Em negociação' else initcap(p.status) end, public.comercial_valores_texto(p.mensal, p.pontual))))
+    from (select * from public.comercial_propostas p
+          where p.excluida_em is null and p.texto_busca like '%' || public.texto_normalizado(v_termo) || '%'
+          order by case when public.texto_normalizado(p.cliente_nome) like '%' || public.texto_normalizado(v_termo) || '%' then 0 else 1 end, p.updated_at desc
+          limit 5) p), '[]'::jsonb));
+
+  v_resultado := v_resultado || jsonb_build_object('diagnosticos', coalesce((
+    select jsonb_agg(jsonb_build_object('id', d.id, 'titulo', d.cliente_nome,
+             'detalhe', concat_ws(' · ', to_char(d.data, 'DD/MM/YYYY'), d.nivel, round(d.percentual) || '%')))
+    from (select * from public.comercial_diagnosticos d
+          where d.excluida_em is null and d.texto_busca like '%' || public.texto_normalizado(v_termo) || '%'
+          order by d.data desc limit 5) d), '[]'::jsonb));
+
+  v_resultado := v_resultado || jsonb_build_object('cnaes', coalesce((
+    select jsonb_agg(jsonb_build_object('id', c.id, 'titulo', c.titulo, 'detalhe', jsonb_array_length(c.itens) || ' CNAEs'))
+    from (select * from public.comercial_cnae_pacotes c
+          where c.ativo and (c.texto_busca like '%' || public.texto_normalizado(v_termo) || '%'
+                 or (length(v_digitos) >= 4 and c.texto_busca like '%' || v_digitos || '%'))
+          order by case when public.texto_normalizado(c.titulo) like '%' || public.texto_normalizado(v_termo) || '%' then 0 else 1 end, c.ordem
+          limit 5) c), '[]'::jsonb));
+
+  return v_resultado;
+end;
+$$;
+
+-- ---------------------------------------------------------------------
+-- 7. Anexos da proposta (proposta assinada, contrato, documentos)
+--    (as outras pastas seguem idênticas à 0041)
+-- ---------------------------------------------------------------------
+create or replace function public.arquivo_acesso(p_nome text, p_gravar boolean)
+returns boolean
+language plpgsql stable security definer set search_path = ''
+as $$
+declare
+  v_partes text[] := string_to_array(p_nome, '/');
+  v_id uuid;
+begin
+  if not public.is_active() or coalesce(array_length(v_partes, 1), 0) < 3 then
+    return false;
+  end if;
+  begin
+    v_id := v_partes[2]::uuid;
+  exception when others then
+    return false;
+  end;
+  return case v_partes[1]
+    when 'chat' then public.chat_participa(v_id) and (not p_gravar or public.tem_permissao('tela.chat'))
+    when 'tarefas' then public.tarefa_pode_ver(v_id)
+    when 'conhecimento' then case when p_gravar then public.tem_permissao('dados.conhecimento.editar')
+                                  else public.tem_permissao('tela.conhecimento') end
+    when 'empresas' then case when p_gravar then public.can_write_legalizacao() else public.can_read_legalizacao() end
+    when 'legislacao' then case when p_gravar then public.tem_permissao('dados.legislacao.editar')
+                                else public.tem_permissao('tela.legislacao') end
+    when 'comercial' then public.tem_permissao('tela.comercial')
+                          and (not p_gravar or public.tem_permissao('dados.comercial.editar'))
+                          and exists (select 1 from public.comercial_propostas p
+                                      where p.id = v_id and (not p.restrita or public.is_admin())
+                                        and (p.excluida_em is null or public.tem_permissao('dados.comercial.excluir')))
+    else false
+  end;
+end;
+$$;
+revoke all on function public.arquivo_acesso(text, boolean) from public, anon;
+grant execute on function public.arquivo_acesso(text, boolean) to authenticated;
+
+-- ---------------------------------------------------------------------
+-- 8. Tabela legal de 2027 usada pelo simulador e pelo planejamento
+--    (chave nova: as calculadoras das Ferramentas não mudam)
+-- ---------------------------------------------------------------------
+insert into public.ferramentas_tabelas (chave, vigencia_inicio, titulo, dados, fonte, fonte_url, observacao, conferido_em)
+select 'reforma_tributaria', date '2027-01-01', 'CBS, IBS e Simples Nacional em 2027–2028',
+$json${
+  "cbs": 10.4,
+  "cbs_referencia": 10.5,
+  "ibs": 0.1,
+  "ibs_estadual": 0.05,
+  "ibs_municipal": 0.05,
+  "reducoes": { "padrao": 0, "profissoes_regulamentadas": 30, "saude": 60 },
+  "simples_anexos": {
+    "I": { "nome": "Comércio", "tributos": ["IRPJ", "CSLL", "CBS", "CPP", "ICMS", "IBS"], "faixas": [
+      { "ate": 180000, "aliquota": 4, "deducao": 0, "reparticao": [5.5, 3.5, 15.33, 41.5, 34, 0.17] },
+      { "ate": 360000, "aliquota": 7.3, "deducao": 5940, "reparticao": [5.5, 3.5, 15.33, 41.5, 34, 0.17] },
+      { "ate": 720000, "aliquota": 9.5, "deducao": 13860, "reparticao": [5.5, 3.5, 15.33, 42, 33.5, 0.17] },
+      { "ate": 1800000, "aliquota": 10.7, "deducao": 22500, "reparticao": [5.5, 3.5, 15.33, 42, 33.5, 0.17] },
+      { "ate": 3600000, "aliquota": 14.3, "deducao": 87300, "reparticao": [5.5, 3.5, 15.33, 42, 33.5, 0.17] },
+      { "ate": 4800000, "aliquota": 18.9, "deducao": 378000, "reparticao": [13.58, 10.06, 34.02, 42.34, 0, 0] } ] },
+    "II": { "nome": "Indústria", "tributos": ["IRPJ", "CSLL", "CBS", "CPP", "IPI", "ICMS", "IBS"], "faixas": [
+      { "ate": 180000, "aliquota": 4.5, "deducao": 0, "reparticao": [5.5, 3.5, 13.85, 37.5, 7.5, 32, 0.15] },
+      { "ate": 360000, "aliquota": 7.8, "deducao": 5940, "reparticao": [5.5, 3.5, 13.85, 37.5, 7.5, 32, 0.15] },
+      { "ate": 720000, "aliquota": 10, "deducao": 13860, "reparticao": [5.5, 3.5, 13.85, 37.5, 7.5, 32, 0.15] },
+      { "ate": 1800000, "aliquota": 11.2, "deducao": 22500, "reparticao": [5.5, 3.5, 13.85, 37.5, 7.5, 32, 0.15] },
+      { "ate": 3600000, "aliquota": 14.7, "deducao": 85500, "reparticao": [5.5, 3.5, 13.85, 37.5, 7.5, 32, 0.15] },
+      { "ate": 4800000, "aliquota": 29.9, "deducao": 720000, "reparticao": [8.53, 7.53, 25.22, 23.59, 35.13, 0, 0] } ] },
+    "III": { "nome": "Serviços e locação de bens móveis", "tributos": ["IRPJ", "CSLL", "CBS", "CPP", "ISS", "IBS"], "faixas": [
+      { "ate": 180000, "aliquota": 6, "deducao": 0, "reparticao": [4, 3.5, 15.43, 43.4, 33.5, 0.17] },
+      { "ate": 360000, "aliquota": 11.2, "deducao": 9360, "reparticao": [4, 3.5, 16.91, 43.4, 32, 0.19] },
+      { "ate": 720000, "aliquota": 13.5, "deducao": 17640, "reparticao": [4, 3.5, 16.41, 43.4, 32.5, 0.19] },
+      { "ate": 1800000, "aliquota": 16, "deducao": 35640, "reparticao": [4, 3.5, 16.41, 43.4, 32.5, 0.19] },
+      { "ate": 3600000, "aliquota": 21, "deducao": 125640, "reparticao": [4, 3.5, 15.43, 43.4, 33.5, 0.17] },
+      { "ate": 4800000, "aliquota": 32.9, "deducao": 648000, "reparticao": [35.09, 15.04, 19.29, 30.58, 0, 0] } ] },
+    "IV": { "nome": "Serviços do § 5º-C (CPP fora do DAS)", "tributos": ["IRPJ", "CSLL", "CBS", "ISS", "IBS"], "faixas": [
+      { "ate": 180000, "aliquota": 4.5, "deducao": 0, "reparticao": [18.8, 15.2, 21.26, 44.5, 0.24] },
+      { "ate": 360000, "aliquota": 9, "deducao": 8100, "reparticao": [19.8, 15.2, 24.73, 40, 0.27] },
+      { "ate": 720000, "aliquota": 10.2, "deducao": 12420, "reparticao": [20.8, 15.2, 23.74, 40, 0.26] },
+      { "ate": 1800000, "aliquota": 14, "deducao": 39780, "reparticao": [17.8, 19.2, 22.75, 40, 0.25] },
+      { "ate": 3600000, "aliquota": 22, "deducao": 183780, "reparticao": [18.8, 19.2, 21.76, 40, 0.24] },
+      { "ate": 4800000, "aliquota": 32.9, "deducao": 828000, "reparticao": [53.71, 21.59, 24.7, 0, 0] } ] },
+    "V": { "nome": "Serviços do § 5º-I (Fator R abaixo de 28%)", "tributos": ["IRPJ", "CSLL", "CBS", "CPP", "ISS", "IBS"], "faixas": [
+      { "ate": 180000, "aliquota": 15.5, "deducao": 0, "reparticao": [25, 15, 16.96, 28.85, 14, 0.19] },
+      { "ate": 360000, "aliquota": 18, "deducao": 4500, "reparticao": [23, 15, 16.96, 27.85, 17, 0.19] },
+      { "ate": 720000, "aliquota": 19.5, "deducao": 9900, "reparticao": [24, 15, 17.95, 23.85, 19, 0.2] },
+      { "ate": 1800000, "aliquota": 20.5, "deducao": 17100, "reparticao": [21, 15, 18.94, 23.85, 21, 0.21] },
+      { "ate": 3600000, "aliquota": 23, "deducao": 62100, "reparticao": [23, 12.5, 16.96, 23.85, 23.5, 0.19] },
+      { "ate": 4800000, "aliquota": 30.4, "deducao": 540000, "reparticao": [35.1, 15.54, 19.78, 29.58, 0, 0] } ] }
+  }
+}$json$::jsonb,
+'Resolução do Senado Federal nº 61/2026, art. 1º (CBS de referência de 10,5%); LC 214/2025, arts. 127, 128 a 130, 344, 346, 347 e 519 (Anexos XVIII a XXII).',
+'https://www2.camara.leg.br/legin/fed/ressen/2026/resolucao-61-10-dezembro-2026-800467-publicacaooriginal-182479-pl.html',
+'Em 2027 e 2028 a CBS é a de referência menos 0,1 ponto (10,4%) e o IBS é de 0,1% (0,05% estadual + 0,05% municipal). PIS e Cofins deixam de existir em 1º/1/2027; ISS e ICMS continuam. Reduções de 30% e 60% dependem dos requisitos da lei: confirme o enquadramento.',
+date '2026-12-23'
+where not exists (select 1 from public.ferramentas_tabelas where chave = 'reforma_tributaria' and vigencia_inicio = date '2027-01-01');
 
 
 commit;

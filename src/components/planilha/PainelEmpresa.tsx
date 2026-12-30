@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { Archive, CalendarDays, ClipboardList, Handshake, Lock, RotateCcw, Save, Sheet, X } from 'lucide-react';
 
+import { BlocoComercial } from '@/components/comercial/BlocoComercial';
 import { HistoricoEmpresa } from '@/components/planilha/HistoricoEmpresa';
 import { AreaTexto, Botao, Campo, Selecao, Selo, cn, useAvisos } from '@/components/ui';
 import { CampoOpcoes } from '@/components/ui/CampoOpcoes';
@@ -24,6 +25,9 @@ export interface AtalhosEmpresa {
   calendario?: boolean;
   /** Atalho para a Ficha 360 no Contábil (quem tem tela.contabil). */
   contabil?: boolean;
+  /** Propostas, diagnósticos e simulações da empresa (quem tem tela.comercial). */
+  comercial?: boolean;
+  editarComercial?: boolean;
 }
 
 /**
@@ -74,7 +78,7 @@ export function PainelEmpresa({
   const [valores, setValores] = useState<Record<string, string>>({});
   const [erros, setErros] = useState<Record<string, string>>({});
   const [salvando, setSalvando] = useState(false);
-  const [aba, setAba] = useState<'gerais' | 'administrativos' | 'historico' | 'documentos'>('gerais');
+  const [aba, setAba] = useState<'gerais' | 'administrativos' | 'historico' | 'documentos' | 'comercial'>('gerais');
 
   useEffect(() => {
     if (!aberto) return;
@@ -306,7 +310,7 @@ export function PainelEmpresa({
 
         {(podeVerAdministrativo || empresa) && (
           <div className="flex gap-1 overflow-x-auto border-b border-borda px-5 pt-3">
-            {(['gerais', ...(podeVerAdministrativo ? (['administrativos'] as const) : []), ...(empresa ? (['historico', 'documentos'] as const) : [])] as const).map((chave) => (
+            {(['gerais', ...(podeVerAdministrativo ? (['administrativos'] as const) : []), ...(empresa ? (['historico', 'documentos'] as const) : []), ...(empresa && atalhos.comercial ? (['comercial'] as const) : [])] as const).map((chave) => (
               <button
                 key={chave}
                 onClick={() => setAba(chave)}
@@ -317,7 +321,7 @@ export function PainelEmpresa({
                     : 'border-transparent text-texto-suave hover:text-texto',
                 )}
               >
-                {chave === 'gerais' ? 'Dados gerais' : chave === 'administrativos' ? 'Dados administrativos' : chave === 'historico' ? 'Histórico' : 'Documentos'}
+                {chave === 'gerais' ? 'Dados gerais' : chave === 'administrativos' ? 'Dados administrativos' : chave === 'historico' ? 'Histórico' : chave === 'documentos' ? 'Documentos' : 'Comercial'}
                 {chave === 'administrativos' && <Lock className="h-3 w-3 text-alerta" />}
               </button>
             ))}
@@ -333,7 +337,9 @@ export function PainelEmpresa({
             </div>
           )}
 
-          {empresa && !abaDeDados && (
+          {empresa && aba === 'comercial' && <BlocoComercial empresa={empresa.id} podeEditar={Boolean(atalhos.editarComercial)} />}
+
+          {empresa && !abaDeDados && aba !== 'comercial' && (
             <HistoricoEmpresa empresaId={empresa.id} modo={aba === 'documentos' ? 'documentos' : 'historico'} podeEditar={podeEditar} podeOpcoes={podeOpcoes} souAdmin={souAdmin} meuId={meuId} />
           )}
 
